@@ -72,3 +72,16 @@ ul.pend{list-style:none;margin:0;padding:0;font-size:13.5px}ul.pend li{display:g
 .pendline{margin:0 0 14px;padding:10px 14px;border-radius:var(--r-sm);background:var(--grey-soft);color:var(--mut);font-size:13.5px}.pendline b{color:var(--ink)}
 @media (max-width:900px){.tree col.c-mv,.tree .c-mv,.tree col.c-occ,.tree .c-occ{display:none}.tree col.c-nm{width:40%}}
 @media (max-width:560px){ul.pend li{grid-template-columns:1fr}.tree td,.tree th{padding:8px 6px}.tree tr.lv1 td.nm{padding-left:16px}.tree tr.lv2 td.nm{padding-left:26px}}
+/* património, investimentos e carências */
+.tree.pat col.c-nm{width:46%}
+.tree tr.lv3 td.nm{padding-left:74px}
+.tree tr.item td{font-size:13px;background:var(--panel);cursor:default}
+.tree tr.item:hover td{background:var(--panel)}
+.tree tr.off td{color:var(--mut)}
+@media (max-width:560px){.tree tr.lv3 td.nm{padding-left:34px}}
+.tag2.own{background:rgba(124,111,214,.15);color:#7c6fd6}
+td.wrap{white-space:normal;min-width:140px}
+tr.void td{color:var(--mut);text-decoration:line-through}
+tr.void td.acts,tr.void td.wrap .hist{text-decoration:none}
+/* conteúdo largo (separadores, tabelas) desliza dentro da sua caixa, nunca a página */
+#main{min-width:0}#main>div{min-width:0;max-width:100%}

@@ -11,7 +11,7 @@ if (db.remote && process.env.ALOJ_SEED_REMOTE !== 'sim') { console.error('BD rem
 if (db.remote && reset) { console.error('--reset não é permitido numa BD remota.'); process.exit(1); }
 const n = (await db.get('SELECT COUNT(*) n FROM houses')).n;
 if (n && !reset) { console.error(`A BD já tem ${n} casas. Use --reset para apagar tudo e recriar os dados de teste.`); process.exit(1); }
-if (reset) for (const t of ['settings', 'audit', 'stays', 'expense_adjustments', 'workers', 'houses', 'sessions', 'users', 'login_attempts']) await db.run(`DELETE FROM ${t}`);
+if (reset) for (const t of ['graces', 'investments', 'assets', 'settings', 'audit', 'stays', 'expense_adjustments', 'workers', 'houses', 'sessions', 'users', 'login_attempts']) await db.run(`DELETE FROM ${t}`);
 
 // ---------- datas relativas a hoje ----------
 const pad = (x) => String(x).padStart(2, '0');
@@ -124,6 +124,25 @@ const A = [
   ['Porto Bonfim 2º Esq', 0, 240, 'Reparação do esquentador'],
 ];
 for (const [h, m, v, note] of A) await db.run('INSERT INTO expense_adjustments(house_id,month,value,note) VALUES(?,?,?,?)', [houseId[h], month(m), v, note]);
+
+// ---------- património, investimentos e carências (fictícios) ----------
+const hist = (text) => JSON.stringify([{ at: new Date().toISOString(), by: 'Gestor (teste)', text }]);
+const P = [ // alojamento, nome, categoria, qtd, valor unitário (null = por preencher), aquisição (meses atrás), estado, dono
+  ['Oviedo Uría 2ºB', 'Cama individual', 'Camas', 4, 120, -14, 'Bom', 'fonsat'], ['Oviedo Uría 2ºB', 'Colchão', 'Colchões', 4, 85, -14, 'Razoável', 'fonsat'],
+  ['Oviedo Uría 2ºB', 'Televisão 40"', 'Televisões', 1, 260, -10, 'Bom', 'fonsat'], ['Oviedo Uría 2ºB', 'Sofá de 3 lugares', 'Sofás', 1, null, null, 'Razoável', 'proprietario'],
+  ['Gijón Calzada 3ºD', 'Cama individual', 'Camas', 5, 110, -8, 'Novo', 'fonsat'], ['Gijón Calzada 3ºD', 'Frigorífico combinado', 'Frigoríficos', 1, 390, -8, 'Bom', 'fonsat'],
+  ['Gijón Calzada 3ºD', 'Máquina de lavar roupa', 'Máquinas de lavar', 1, null, null, 'Avariado', 'fonsat'],
+  ['Barcelona Sants 1º2ª', 'Beliche', 'Camas', 2, 180, -5, 'Novo', 'fonsat'], ['Barcelona Sants 1º2ª', 'Mesa e 4 cadeiras', 'Mesas e cadeiras', 1, 150, -5, 'Bom', 'fonsat'],
+  ['Barcelona Sants 1º2ª', 'Colchão', 'Colchões', 4, 70, -20, 'Mau', 'fonsat'],
+  ['Porto Bonfim 2º Esq', 'Cama individual', 'Camas', 4, 99, -3, 'Novo', 'fonsat'], ['Porto Bonfim 2º Esq', 'Micro-ondas', 'Outros', 1, 69, -3, 'Bom', 'fonsat'],
+  ['Porto Bonfim 2º Esq', 'Sofá-cama', 'Sofás', 1, 240, -3, 'Bom', 'fonsat'], ['Gaia Mafamude R/C', 'Televisão 32"', 'Televisões', 1, null, null, 'Razoável', 'fonsat'],
+];
+for (const [h, n, c, q, v, m, cond, own] of P) await db.run('INSERT INTO assets(house_id,name,category,qty,unit_value,acquired,condition,owner,hist) VALUES(?,?,?,?,?,?,?,?,?)',
+  [houseId[h], n, c, q, v, m == null ? null : `${month(m)}-10`, cond, own, hist(`registado (${q} un.)`)]);
+const inv1 = (await db.run('INSERT INTO investments(house_id,date,description,category,value,notes,hist) VALUES(?,?,?,?,?,?,?)', [houseId['Oviedo Uría 2ºB'], `${month(-6)}-12`, 'Remodelação da casa de banho', 'Obras e remodelações', 2400, 'fatura de teste', hist('registado')])).lastInsertRowid;
+await db.run('INSERT INTO investments(house_id,date,description,category,value,notes,hist) VALUES(?,?,?,?,?,?,?)', [houseId['Barcelona Sants 1º2ª'], `${month(-4)}-03`, 'Pintura geral', 'Pintura', 900, '', hist('registado')]);
+await db.run('INSERT INTO graces(house_id,start_date,end_date,type,amount,reason,investment_id,inv_pending,hist) VALUES(?,?,?,?,?,?,?,?,?)', [houseId['Oviedo Uría 2ºB'], `${month(-5)}-01`, `${month(-3)}-28`, 'total', null, 'Compensação pela remodelação', inv1, 0, hist('registada')]);
+await db.run('INSERT INTO graces(house_id,start_date,end_date,type,amount,reason,investment_id,inv_pending,hist) VALUES(?,?,?,?,?,?,?,?,?)', [houseId['Porto Bonfim 2º Esq'], `${month(-1)}-01`, `${month(1)}-28`, 'parcial', 100, 'Desconto negociado com o senhorio', null, 0, hist('registada')]);
 
 await db.run(`INSERT INTO audit(at,user_id,user_name,entity,action,summary) VALUES(?,?,?,?,?,?)`, [new Date().toISOString(), null, 'Sistema', 'seed', 'create', 'Dados de teste criados']);
 console.log(`Dados de teste criados: ${H.length} casas, ${Object.keys(workerId).length} funcionários, ${S.length} estadias.\n`);

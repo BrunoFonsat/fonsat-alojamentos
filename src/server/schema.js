@@ -67,7 +67,28 @@ CREATE TABLE IF NOT EXISTS audit(
   entity TEXT NOT NULL, entity_id INTEGER, house_id INTEGER, delegation TEXT, action TEXT NOT NULL, summary TEXT NOT NULL, changes TEXT);
 CREATE INDEX IF NOT EXISTS audit_house ON audit(house_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assets(
+  id INTEGER PRIMARY KEY, house_id INTEGER NOT NULL REFERENCES houses(id), name TEXT NOT NULL, category TEXT NOT NULL,
+  qty INTEGER NOT NULL CHECK(qty>=1), unit_value REAL CHECK(unit_value IS NULL OR unit_value>=0), acquired TEXT,
+  condition TEXT NOT NULL, owner TEXT NOT NULL CHECK(owner IN ('fonsat','proprietario')), notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ativo' CHECK(status IN ('ativo','abatido','transferido')), hist TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS assets_house ON assets(house_id);
+CREATE TABLE IF NOT EXISTS investments(
+  id INTEGER PRIMARY KEY, house_id INTEGER NOT NULL REFERENCES houses(id), date TEXT NOT NULL, description TEXT NOT NULL, category TEXT NOT NULL,
+  value REAL NOT NULL CHECK(value>=0), notes TEXT NOT NULL DEFAULT '', void INTEGER NOT NULL DEFAULT 0 CHECK(void IN (0,1)), hist TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS investments_house ON investments(house_id);
+CREATE TABLE IF NOT EXISTS graces(
+  id INTEGER PRIMARY KEY, house_id INTEGER NOT NULL REFERENCES houses(id), start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  type TEXT NOT NULL CHECK(type IN ('total','parcial')), amount REAL CHECK(amount IS NULL OR amount>0), reason TEXT NOT NULL,
+  investment_id INTEGER REFERENCES investments(id), inv_pending INTEGER NOT NULL DEFAULT 0 CHECK(inv_pending IN (0,1)),
+  void INTEGER NOT NULL DEFAULT 0 CHECK(void IN (0,1)), hist TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS graces_house ON graces(house_id);
 `;
+
+/** Património (bens nos alojamentos), investimentos (obras) e carências de renda. */
+export const ASSET_CATS = ['Camas', 'Colchões', 'Televisões', 'Frigoríficos', 'Máquinas de lavar', 'Sofás', 'Mesas e cadeiras', 'Outros'];
+export const CONDITIONS = ['Novo', 'Bom', 'Razoável', 'Mau', 'Avariado'];
+export const INV_CATS = ['Obras e remodelações', 'Pintura', 'Reparações', 'Melhorias nas instalações', 'Outros investimentos'];
 
 /** Colunas acrescentadas depois da primeira versão (BDs já criadas recebem-nas com ALTER TABLE). */
 export const ADDED_COLUMNS = { checkins: { decision: 'TEXT' }, stays: { room_id: 'INTEGER REFERENCES rooms(id)' }, workers: { profession: "TEXT NOT NULL DEFAULT ''", own_housing: 'INTEGER NOT NULL DEFAULT 0', language: "TEXT NOT NULL DEFAULT ''" }, houses: {

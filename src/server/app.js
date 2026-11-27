@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import url from 'node:url';
-import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl } from './schema.js';
+import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, authCodeHash, setAuthCode, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
@@ -104,15 +104,177 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       : await db.all(`SELECT * FROM workers WHERE delegation=? OR delegation IS NULL OR id IN (SELECT worker_id FROM stays WHERE house_id IN ${inIds}) ORDER BY name`, [u.delegation]);
     const authCodeSet = !!(await authCodeHash(db));
     const me = { id: u.id, name: u.name, email: u.email, role: u.role, delegation: u.delegation };
+    const parse = (r) => ({ ...r, hist: JSON.parse(r.hist || '[]') });
+    const assets = (await db.all(`SELECT * FROM assets WHERE house_id IN ${inIds} ORDER BY house_id, id`)).map(parse);
+    const investments = (await db.all(`SELECT * FROM investments WHERE house_id IN ${inIds} ORDER BY house_id, date DESC, id DESC`)).map(parse);
+    const graces = (await db.all(`SELECT * FROM graces WHERE house_id IN ${inIds} ORDER BY house_id, start_date DESC, id DESC`)).map(parse);
+    const rentHist = await rentHistory(inIds);
+    const extra = { assets, investments, graces, rentHist, catalog: { assetCats: ASSET_CATS, conditions: CONDITIONS, invCats: INV_CATS } };
     if (isDiretor(u)) {
       // RGPD: o diretor só precisa de saber quem está alojado (nome, profissão, entrada, quarto) — sem telefones, empresa, motivos nem listas semanais
       const used = new Set(stays.map((s) => s.worker_id));
       return { me, delegations: DELEGATIONS, houses: houses.map(({ responsible_id, ...x }) => x), rooms, adjustments, checkins: [],
         stays: stays.map(({ id, house_id, worker_id, start_date, end_date, room_id }) => ({ id, house_id, worker_id, start_date, end_date, room_id })),
         workers: workers.filter((w) => used.has(w.id)).map(({ id, name, profession }) => ({ id, name, profession })),
-        dir: await dirSettings() };
+        dir: await dirSettings(), ...extra };
     }
-    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined };
+    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined, ...extra };
+  }
+  /** Histórico da renda, tirado do histórico de edições (criação e alterações do campo «Aluguer»). */
+  async function rentHistory(inIds) {
+    const rows = await db.all(`SELECT house_id, at, action, user_name, changes FROM audit WHERE entity='house' AND action IN ('create','update') AND house_id IN ${inIds} AND changes LIKE '%"rent"%' ORDER BY id`);
+    const out = [];
+    for (const r of rows) {
+      let c; try { c = JSON.parse(r.changes); } catch { continue; }
+      if (r.action === 'create') { if (c.rent !== undefined) out.push({ house_id: r.house_id, at: r.at, before: null, after: c.rent ?? null, create: true, by: r.user_name }); }
+      else if (Array.isArray(c.rent)) out.push({ house_id: r.house_id, at: r.at, before: c.rent[0], after: c.rent[1], create: false, by: r.user_name });
+    }
+    return out;
+  }
+
+  // ---------- património, investimentos e carências (gestor; coordenador na sua delegação) ----------
+  // Registar é livre; corrigir, transferir, abater e anular pedem ao coordenador o código do gestor. Nada se apaga: fica no histórico.
+  const histAdd = (hist, u, text) => JSON.stringify([...JSON.parse(hist || '[]'), { at: new Date().toISOString(), by: u.name, text }]);
+  const money = (v, label, { req = false } = {}) => {
+    if (v === '' || v == null) { if (req) throw new HttpError(422, `${label}: obrigatório.`); return null; }
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0 || n > 10_000_000) throw new HttpError(422, `${label}: valor inválido.`);
+    return Math.round(n * 100) / 100;
+  };
+  const text = (v, label, max, req = true) => { const s = String(v ?? '').trim(); if (req && !s) throw new HttpError(422, `${label}: obrigatório.`); if (s.length > max) throw new HttpError(422, `${label}: máximo ${max} caracteres.`); return s; };
+  const pick = (v, list, label) => { if (!list.includes(v)) throw new HttpError(422, `${label}: inválido.`); return v; };
+  const date = (v, label, req = true) => { if (!v) { if (req) throw new HttpError(422, `${label}: obrigatória.`); return null; } if (!isDate(v)) throw new HttpError(422, `${label}: data inválida.`); return v; };
+  const intQty = (v, max = 100000) => { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > max) throw new HttpError(422, `Quantidade: um número inteiro entre 1 e ${max}.`); return n; };
+  const fmtEur = (v) => (v == null ? '—' : `${String(v).replace('.', ',')} €`);
+  const FIELD_PT = { name: 'nome', category: 'categoria', qty: 'quantidade', unit_value: 'valor unitário', acquired: 'data de aquisição', condition: 'estado', owner: 'pertence a', notes: 'observações', date: 'data', description: 'descrição', value: 'valor', start_date: 'início', end_date: 'fim', type: 'tipo', amount: 'valor dispensado', reason: 'motivo', investment_id: 'obra associada', inv_pending: 'obra associada' };
+  /** «estado: Novo → Bom; quantidade: 4 → 3» */
+  const diffText = (before, row, keys) => [...new Set(keys.map((k) => (k === 'inv_pending' ? 'investment_id' : k)))].map((k) => {
+    const f = (v) => (v == null || v === '' ? '—' : ['unit_value', 'value', 'amount'].includes(k) ? fmtEur(v) : k === 'owner' ? (v === 'fonsat' ? 'Fonsat' : 'proprietário') : k.endsWith('date') || k === 'acquired' || k === 'date' ? String(v).split('-').reverse().join('/') : String(v));
+    return ['notes', 'description', 'reason', 'investment_id'].includes(k) ? FIELD_PT[k] : `${FIELD_PT[k] ?? k}: ${f(before[k])} → ${f(row[k])}`;
+  }).join('; ');
+
+  async function saveAsset(u, body) {
+    const row = { name: text(body.name, 'Nome', 120), category: pick(body.category, ASSET_CATS, 'Categoria'), qty: intQty(body.qty), unit_value: money(body.unit_value, 'Valor de aquisição unitário'),
+      acquired: date(body.acquired, 'Data de aquisição', false), condition: pick(body.condition, CONDITIONS, 'Estado'), owner: pick(body.owner, ['fonsat', 'proprietario'], 'Pertence a'), notes: text(body.notes, 'Observações', 200, false) };
+    if (row.acquired && row.acquired > new Date().toISOString().slice(0, 10)) throw new HttpError(422, 'Data de aquisição: não pode ser no futuro.');
+    const authNote = body.id ? await requireAuthCode(u, body, 'Corrigir um artigo do património') : '';
+    return db.tx(async (t) => {
+      if (body.id) {
+        const a = await t.get('SELECT * FROM assets WHERE id=?', [Number(body.id)]);
+        if (!a) throw new HttpError(404, 'Artigo inexistente.');
+        const hx = await houseInScope(t, u, a.house_id);
+        if (a.status !== 'ativo') throw new HttpError(422, 'Este artigo já foi abatido ou transferido.');
+        const diff = Object.keys(row).filter((k) => String(a[k] ?? '') !== String(row[k] ?? '')).map((k) => k);
+        if (!diff.length) return { id: a.id };
+        await t.run(`UPDATE assets SET ${Object.keys(row).map((k) => `${k}=?`).join(',')}, hist=? WHERE id=?`, [...Object.values(row), histAdd(a.hist, u, `corrigido (${diffText(a, row, diff)})${authNote}`), a.id]);
+        await audit(t, u, { entity: 'asset', id: a.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `Património de «${hx.name}»: «${row.name}» corrigido${authNote}`, before: a, after: { ...a, ...row } });
+        return { id: a.id };
+      }
+      const hx = await houseInScope(t, u, body.house_id);
+      const id = (await t.run(`INSERT INTO assets(house_id,${Object.keys(row).join(',')},hist) VALUES(?,${Object.keys(row).map(() => '?').join(',')},?)`, [hx.id, ...Object.values(row), histAdd('[]', u, `registado (${row.qty} un.)`)])).lastInsertRowid;
+      await audit(t, u, { entity: 'asset', id, house_id: hx.id, delegation: hx.delegation, action: 'create', summary: `Património de «${hx.name}»: ${row.qty} × «${row.name}» registado`, after: row });
+      return { id };
+    });
+  }
+  /** Transferir (pode ser só parte) ou abater. A parte que sai fica num registo próprio, com o histórico. */
+  async function moveAsset(u, id, body, kind) {
+    const authNote = await requireAuthCode(u, body, kind === 'transfer' ? 'Transferir património' : 'Abater património');
+    const d = date(body.date, 'Data'), why = text(body.reason, 'Motivo', 160, kind !== 'transfer');
+    return db.tx(async (t) => {
+      const a = await t.get('SELECT * FROM assets WHERE id=?', [Number(id)]);
+      if (!a) throw new HttpError(404, 'Artigo inexistente.');
+      const hx = await houseInScope(t, u, a.house_id);
+      if (a.status !== 'ativo') throw new HttpError(422, 'Este artigo já foi abatido ou transferido.');
+      const q = intQty(body.qty, a.qty);
+      const copy = (house, status, hist) => t.run('INSERT INTO assets(house_id,name,category,qty,unit_value,acquired,condition,owner,notes,status,hist) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [house, a.name, a.category, q, a.unit_value, a.acquired, a.condition, a.owner, a.notes, status, hist]);
+      if (kind === 'transfer') {
+        const to = await t.get('SELECT * FROM houses WHERE id=?', [Number(body.to_house_id)]);
+        if (!to || !canDel(u, to.delegation)) throw new HttpError(404, 'Alojamento de destino inexistente.');
+        if (!to.active || to.id === hx.id) throw new HttpError(422, 'Escolha outro alojamento ativo.');
+        const line = `${d.split('-').reverse().join('/')}: ${q} un. transferida${q === 1 ? '' : 's'} de «${hx.name}» para «${to.name}»${why ? ` (${why})` : ''}${authNote}`;
+        const hist = histAdd(a.hist, u, line);
+        await copy(to.id, 'ativo', hist);
+        if (q === a.qty) await t.run("UPDATE assets SET status='transferido', hist=? WHERE id=?", [hist, a.id]);
+        else await t.run('UPDATE assets SET qty=?, hist=? WHERE id=?', [a.qty - q, hist, a.id]);
+        await audit(t, u, { entity: 'asset', id: a.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `Património: ${q} × «${a.name}» transferido de «${hx.name}» para «${to.name}»${authNote}` });
+        await audit(t, u, { entity: 'asset', id: a.id, house_id: to.id, delegation: to.delegation, action: 'update', summary: `Património: ${q} × «${a.name}» recebido de «${hx.name}»${authNote}` });
+        return { ok: true };
+      }
+      if (a.owner !== 'fonsat') throw new HttpError(422, 'Só se abate o que é da Fonsat.');
+      const line = `${d.split('-').reverse().join('/')}: abatido${q === a.qty ? '' : ` ${q} un.`} (${why})${authNote}`;
+      if (q === a.qty) await t.run("UPDATE assets SET status='abatido', hist=? WHERE id=?", [histAdd(a.hist, u, line), a.id]);
+      else { await t.run('UPDATE assets SET qty=?, hist=? WHERE id=?', [a.qty - q, histAdd(a.hist, u, line), a.id]); await copy(hx.id, 'abatido', histAdd(a.hist, u, line)); }
+      await audit(t, u, { entity: 'asset', id: a.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `Património de «${hx.name}»: ${q} × «${a.name}» abatido (${why})${authNote}` });
+      return { ok: true };
+    });
+  }
+
+  async function saveInvestment(u, body) {
+    const row = { date: date(body.date, 'Data'), description: text(body.description, 'Descrição', 120), category: pick(body.category, INV_CATS, 'Categoria'), value: money(body.value, 'Valor', { req: true }), notes: text(body.notes, 'Observações', 200, false) };
+    const authNote = body.id ? await requireAuthCode(u, body, 'Corrigir um investimento') : '';
+    return db.tx(async (t) => {
+      if (body.id) {
+        const v = await t.get('SELECT * FROM investments WHERE id=?', [Number(body.id)]);
+        if (!v) throw new HttpError(404, 'Investimento inexistente.');
+        const hx = await houseInScope(t, u, v.house_id);
+        if (v.void) throw new HttpError(422, 'Este investimento foi anulado.');
+        const diff = Object.keys(row).filter((k) => String(v[k] ?? '') !== String(row[k] ?? ''));
+        if (!diff.length) return { id: v.id };
+        const what = diffText(v, row, diff);
+        await t.run(`UPDATE investments SET ${Object.keys(row).map((k) => `${k}=?`).join(',')}, hist=? WHERE id=?`, [...Object.values(row), histAdd(v.hist, u, `corrigido (${what})${authNote}`), v.id]);
+        await audit(t, u, { entity: 'investment', id: v.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `Investimento em «${hx.name}»: «${row.description}» corrigido${authNote}`, before: v, after: { ...v, ...row } });
+        return { id: v.id };
+      }
+      const hx = await houseInScope(t, u, body.house_id);
+      const id = (await t.run('INSERT INTO investments(house_id,date,description,category,value,notes,hist) VALUES(?,?,?,?,?,?,?)', [hx.id, row.date, row.description, row.category, row.value, row.notes, histAdd('[]', u, 'registado')])).lastInsertRowid;
+      await audit(t, u, { entity: 'investment', id, house_id: hx.id, delegation: hx.delegation, action: 'create', summary: `Investimento em «${hx.name}»: «${row.description}» (${fmtEur(row.value)}) registado`, after: row });
+      return { id };
+    });
+  }
+  async function saveGrace(u, body) {
+    const row = { start_date: date(body.start_date, 'Início'), end_date: date(body.end_date, 'Fim'), type: pick(body.type, ['total', 'parcial'], 'Tipo'), reason: text(body.reason, 'Motivo', 160) };
+    if (row.end_date < row.start_date) throw new HttpError(422, 'Fim: não pode ser antes do início.');
+    row.amount = row.type === 'parcial' ? money(body.amount, 'Valor dispensado por mês', { req: true }) : null;
+    if (row.type === 'parcial' && !(row.amount > 0)) throw new HttpError(422, 'Valor dispensado por mês: maior que zero.');
+    const inv = String(body.investment_id ?? '');
+    row.inv_pending = inv === 'pendente' ? 1 : 0;
+    row.investment_id = inv && inv !== 'pendente' ? Number(inv) : null;
+    const authNote = body.id ? await requireAuthCode(u, body, 'Corrigir uma carência') : '';
+    return db.tx(async (t) => {
+      const old = body.id ? await t.get('SELECT * FROM graces WHERE id=?', [Number(body.id)]) : null;
+      if (body.id && !old) throw new HttpError(404, 'Carência inexistente.');
+      const hx = await houseInScope(t, u, old ? old.house_id : body.house_id);
+      if (old?.void) throw new HttpError(422, 'Esta carência foi anulada.');
+      if (row.investment_id && !(await t.get('SELECT 1 FROM investments WHERE id=? AND house_id=? AND void=0', [row.investment_id, hx.id]))) throw new HttpError(422, 'Investimento associado inexistente neste alojamento.');
+      if (row.type === 'parcial' && hx.rent != null && row.amount > hx.rent) throw new HttpError(422, `O valor dispensado (${fmtEur(row.amount)}) é maior do que a renda (${fmtEur(hx.rent)}). Use «Total».`);
+      if (old) {
+        const diff = Object.keys(row).filter((k) => String(old[k] ?? '') !== String(row[k] ?? ''));
+        if (!diff.length) return { id: old.id };
+        await t.run(`UPDATE graces SET ${Object.keys(row).map((k) => `${k}=?`).join(',')}, hist=? WHERE id=?`, [...Object.values(row), histAdd(old.hist, u, `corrigida (${diffText(old, row, diff)})${authNote}`), old.id]);
+        await audit(t, u, { entity: 'grace', id: old.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `Carência em «${hx.name}» corrigida${authNote}`, before: old, after: { ...old, ...row } });
+        return { id: old.id };
+      }
+      const id = (await t.run(`INSERT INTO graces(house_id,${Object.keys(row).join(',')},hist) VALUES(?,${Object.keys(row).map(() => '?').join(',')},?)`, [hx.id, ...Object.values(row), histAdd('[]', u, 'registada')])).lastInsertRowid;
+      await audit(t, u, { entity: 'grace', id, house_id: hx.id, delegation: hx.delegation, action: 'create', summary: `Carência em «${hx.name}» registada (${row.start_date.split('-').reverse().join('/')} a ${row.end_date.split('-').reverse().join('/')})`, after: row });
+      return { id };
+    });
+  }
+  /** Anular um investimento ou uma carência (fica no histórico, deixa de contar). */
+  async function voidRow(u, table, id, body) {
+    const what = table === 'investments' ? 'Anular um investimento' : 'Anular uma carência';
+    const authNote = await requireAuthCode(u, body, what);
+    const why = text(body.reason, 'Motivo da anulação', 160);
+    return db.tx(async (t) => {
+      const r = await t.get(`SELECT * FROM ${table} WHERE id=?`, [Number(id)]);
+      if (!r) throw new HttpError(404, 'Registo inexistente.');
+      const hx = await houseInScope(t, u, r.house_id);
+      if (r.void) return { ok: true };
+      if (table === 'investments' && await t.get('SELECT 1 FROM graces WHERE investment_id=? AND void=0', [r.id])) throw new HttpError(422, 'Há carências associadas a este investimento: corrija-as ou anule-as primeiro.');
+      await t.run(`UPDATE ${table} SET void=1, hist=? WHERE id=?`, [histAdd(r.hist, u, `anulado: ${why}${authNote}`), r.id]);
+      await audit(t, u, { entity: table === 'investments' ? 'investment' : 'grace', id: r.id, house_id: hx.id, delegation: hx.delegation, action: 'update', summary: `${table === 'investments' ? `Investimento «${r.description}»` : 'Carência'} em «${hx.name}» anulad${table === 'investments' ? 'o' : 'a'} (${why})${authNote}` });
+      return { ok: true };
+    });
   }
 
   // ---------- definições do Diretor: limite de custo por pessoa e ocupação mínima ----------
@@ -256,7 +418,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
   async function houseHistory(t, id) {
     const st = (await t.get('SELECT COUNT(*) n FROM stays WHERE house_id=?', [id])).n;
     const adj = (await t.get('SELECT COUNT(*) n FROM expense_adjustments WHERE house_id=?', [id])).n;
-    return st || adj ? `${st} registo${st === 1 ? '' : 's'} de ocupantes e ${adj} mês${adj === 1 ? '' : 'es'} de despesas` : '';
+    const other = (await t.get('SELECT (SELECT COUNT(*) FROM assets WHERE house_id=?) + (SELECT COUNT(*) FROM investments WHERE house_id=?) + (SELECT COUNT(*) FROM graces WHERE house_id=?) n', [id, id, id])).n;
+    if (!st && !adj && other) return `${other} registo${other === 1 ? '' : 's'} de património, investimentos ou carências`;
+    return st || adj ? `${st} registo${st === 1 ? '' : 's'} de ocupantes e ${adj} mês${adj === 1 ? '' : 'es'} de despesas${other ? `, mais património, investimentos ou carências` : ''}` : '';
   }
   const HISTORY_MSG = (name, what) => `«${name}» tem histórico (${what}) e não pode ser apagado. Para deixar de o usar, desmarque «Alojamento ativo» (inativar).`;
   async function deleteHouse(u, id, body) {
@@ -981,6 +1145,13 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (m === 'POST' && /^\/api\/rooms\/\d+\/delete$/.test(p)) { await deleteRoom(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }
     if (m === 'POST' && /^\/api\/stays\/\d+\/room$/.test(p)) return send(res, 200, await moveRoom(u, p.split('/')[3], await readJson(req)));
     if (m === 'PUT' && p === '/api/adjustments') return send(res, 200, await saveAdjustment(u, await readJson(req)));
+    if (m === 'PUT' && p === '/api/assets') return send(res, 200, await saveAsset(u, await readJson(req)));
+    const am = /^\/api\/assets\/(\d+)\/(transfer|writeoff)$/.exec(p);
+    if (am && m === 'POST') return send(res, 200, await moveAsset(u, am[1], await readJson(req), am[2]));
+    if (m === 'PUT' && p === '/api/investments') return send(res, 200, await saveInvestment(u, await readJson(req)));
+    if (m === 'PUT' && p === '/api/graces') return send(res, 200, await saveGrace(u, await readJson(req)));
+    const vm = /^\/api\/(investments|graces)\/(\d+)\/void$/.exec(p);
+    if (vm && m === 'POST') return send(res, 200, await voidRow(u, vm[1], vm[2], await readJson(req)));
     if (m === 'PUT' && p === '/api/workers') return send(res, 200, await saveWorker(u, await readJson(req)));
     if (m === 'PUT' && p === '/api/stays') return send(res, 200, await saveStay(u, await readJson(req)));
     if (m === 'POST' && /^\/api\/stays\/\d+\/delete$/.test(p)) { await deleteStay(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }

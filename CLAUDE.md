@@ -32,9 +32,17 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 
 - **Visão do Diretor** (`viewDirector` em `public/app.js`, estilos em `public/diretor.css`; vem do protótipo aprovado no ramo `prototipo-diretor`):
   - indicadores, delegação › região › alojamento em **árvore ou cartões**, entradas/saídas do mês e Δ €/pessoa (efeito das entradas/saídas vs. dos custos), histórico de 12 meses com gráficos, contratos e cauções, «Dados por confirmar» (neutro, sem alertas);
-  - histórico: pessoas pelas entradas e saídas registadas; custo com a **renda atual** (ainda não há histórico de rendas) e as despesas reais ou fixas de cada mês;
-  - ficha do alojamento com os separadores Funcionários, Custos e Dados, sem botões de alteração.
-- **Fases seguintes** (por construir): 2 — património (registado pelo gestor/coordenador na ficha); 3 — investimentos e carências de renda.
+  - histórico: pessoas pelas entradas e saídas registadas; custo com a renda **em vigor em cada mês** (tirada do histórico de edições do campo «Aluguer»; antes do 1.º registo, a renda com que o alojamento foi criado), menos as carências sem obra, e as despesas reais ou fixas;
+  - ficha do Diretor (como no protótipo): Resumo, Funcionários, Custos, Investimentos, Património, Carências, Contrato e caução; indicador «Para o limite» (pessoas necessárias para ficar no limite); sem botões de alteração;
+  - página **Património** (só consulta): por delegação › região › alojamento › artigos, ou por artigo (camas, televisões, sofás…) com filtro por delegação; só conta o que é da Fonsat.
+- **Património, investimentos e carências** (27/11/2026; tabelas `assets`, `investments`, `graces`):
+  - registam-se na ficha do alojamento (separadores novos) pelo **gestor** e pelo **coordenador** da delegação; o administrativo e o diretor só veem;
+  - registar não pede código; **corrigir, transferir, abater e anular** pedem ao coordenador o código do gestor;
+  - nada se apaga: cada registo guarda o seu histórico (`hist`, JSON) e tudo vai também para o histórico de edições;
+  - património: valor = quantidade × valor de aquisição, sem depreciação; o do proprietário fica registado mas não conta; transferir ou abater pode ser só parte (a parte que sai fica num registo próprio);
+  - carências: **ligada a uma obra** (ou «obra ainda não registada») compensa o investimento (investimento líquido) e não baixa o custo mensal; **sem obra** é um desconto e baixa o custo mensal desses meses (proporcional aos dias). Assim nunca conta duas vezes;
+  - um investimento com carências associadas não se anula; um alojamento com património, investimentos ou carências não se apaga.
+- A caução continua com os campos atuais (valor e disponível sim/não).
 
 - Login com email e palavra-passe, sem MFA. O primeiro gestor é `gerencia@fonsat.pt`.
 - **Só leitura garantida no servidor:** o Administrativo recebe 403 em qualquer pedido que não seja de leitura, exceto sair e mudar a sua palavra-passe, e também em `/api/audit`. Na página, os botões de alteração ficam escondidos (`W()` / `RO()` em `public/app.js`).
@@ -337,8 +345,8 @@ Um ficheiro com as folhas **«Alojamentos»**, **«Funcionários»** e **«Instr
 
 ## Fica para depois
 
-- Património da empresa dentro de cada casa.
 - Permissões finas por utilizador.
+- Importar o património de um alojamento por Excel.
 
 ## Técnico
 

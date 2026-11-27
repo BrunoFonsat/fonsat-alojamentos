@@ -31,7 +31,8 @@ const EXIT_REASONS = ['Fim de obra', 'Transferência', 'Fim de contrato', 'Féri
 
 // ---------- ícones (SVG simples) ----------
 const ICONS = {
-  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  box: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+  home:'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   building: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   map: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14',
@@ -80,7 +81,8 @@ const worker = (id) => D.workers.find((x) => x.id === id);
 const workerName = (id) => worker(id)?.name ?? '—';
 const delLabel = (k) => (k == null ? 'Pendente' : D.delegations.find(([v]) => v === k)?.[1] ?? k);
 const telLink = (p) => (p ? h('a', { href: `tel:${p.replace(/[^\d+]/g, '')}`, onclick: (e) => e.stopPropagation() }, p) : null);
-const hasHistory = (id) => D.stays.some((s) => s.house_id === id) || D.adjustments.some((a) => a.house_id === id);
+const hasHistory = (id) => D.stays.some((s) => s.house_id === id) || D.adjustments.some((a) => a.house_id === id)
+  || [D.assets, D.investments, D.graces].some((l) => (l ?? []).some((r) => r.house_id === id));
 /** Alojado no dia d: já entrou e ainda não saiu (no dia da saída já não conta — como o check-out). */
 const isCurrent = (s, d = today()) => s.start_date <= d && (!s.end_date || s.end_date > d);
 /** Quartos de um alojamento (ordem definida). */
@@ -100,13 +102,65 @@ const currentStay = (workerId) => D.stays.find((s) => s.worker_id === workerId &
 const mapUrl = (x) => x.location_url || (x.lat != null ? `https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lng}` : x.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(x.address)}` : null);
 const initials = (n) => String(n ?? '').split(/\s+/).map((p) => p.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase() || '?';
 
-/** Custo de um mês: aluguer + despesas (o acerto do mês, se existir; senão as despesas fixas). */
+/**
+ * Custo de um mês: renda (a que estava em vigor nesse mês, menos as carências sem obra) + despesas
+ * (o acerto do mês, se existir; senão as despesas fixas).
+ */
 function monthCost(x, m) {
   const adj = D.adjustments.find((a) => a.house_id === x.id && a.month === m);
-  const exp = adj ? adj.value : x.fixed_expenses;
-  if (x.rent == null && exp == null) return null;
-  return { rent: x.rent ?? 0, expenses: exp ?? 0, total: (x.rent ?? 0) + (exp ?? 0), adjusted: !!adj, adj };
+  const exp = adj ? adj.value : x.fixed_expenses, rent = rentAt(x, m);
+  if (rent == null && exp == null) return null;
+  const grace = gracesOf(x.id).filter((g) => !graceLinked(g)).reduce((a, g) => a + graceIn(x, g, m), 0);
+  const r = Math.max(0, (rent ?? 0) - grace);
+  return { rent: r, rentContract: rent, grace, expenses: exp ?? 0, total: r + (exp ?? 0), adjusted: !!adj, adj };
 }
+/** Renda em vigor no mês m: tirada do histórico de edições; o mês corrente usa sempre a renda atual. */
+function rentAt(x, m) {
+  if (m >= thisMonth()) return x.rent;
+  const ev = (D.rentHist ?? []).filter((r) => r.house_id === x.id);
+  if (!ev.length) return x.rent;
+  const end = `${m}-${String(new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate()).padStart(2, '0')}`;
+  const last = ev.filter((r) => r.at.slice(0, 10) <= end).pop();
+  if (last) return last.after;
+  return ev[0].create ? ev[0].after : ev[0].before; // antes do primeiro registo: a renda com que foi criado (ou a anterior à 1.ª alteração)
+}
+// ---------- carências de renda ----------
+// Ligada a uma obra (ou «obra ainda não registada»): NÃO baixa o custo mensal; abate ao investimento (investimento líquido).
+// Sem obra (desconto negociado): baixa o custo mensal desses meses; não mexe no investimento. Assim nunca conta duas vezes.
+const gracesOf = (id) => (D.graces ?? []).filter((g) => g.house_id === id && !g.void);
+const graceLinked = (g) => !!g.investment_id || !!g.inv_pending;
+/** Renda dispensada por uma carência num mês, proporcional aos dias do mês abrangidos. */
+function graceIn(x, g, m) {
+  const dim = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate(), mEnd = `${m}-${String(dim).padStart(2, '0')}`;
+  const a = g.start_date > `${m}-01` ? g.start_date : `${m}-01`, b = g.end_date < mEnd ? g.end_date : mEnd;
+  if (a > b) return 0;
+  const days = Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000) + 1;
+  const rent = rentAt(x, m) ?? 0;
+  return (g.type === 'total' ? rent : Math.min(g.amount ?? 0, rent)) * (days / dim);
+}
+const graceMonths = (g) => { const out = []; for (let m = g.start_date.slice(0, 7); m <= g.end_date.slice(0, 7); m = addMonths(m, 1)) out.push(m); return out; };
+/** Total dispensado (todo o período, ou só até `until`). */
+function graceTotal(x, g, until = null) {
+  const g2 = until && until < g.end_date ? { ...g, end_date: until } : g;
+  return g2.end_date < g2.start_date ? 0 : graceMonths(g2).reduce((a, m) => a + graceIn(x, g2, m), 0);
+}
+const investmentsOf = (id) => (D.investments ?? []).filter((v) => v.house_id === id);
+/** Investimento bruto, compensado pelas carências ligadas e líquido (por obra; a compensação não passa o valor da obra). */
+function invSummary(x) {
+  let gross = 0, comp = 0, excess = 0;
+  const gs = gracesOf(x.id);
+  for (const v of investmentsOf(x.id).filter((q) => !q.void)) {
+    const c = gs.filter((g) => g.investment_id === v.id).reduce((a, g) => a + graceTotal(x, g), 0);
+    gross += v.value; comp += Math.min(c, v.value); excess += Math.max(0, c - v.value);
+  }
+  const free = gs.filter((g) => !graceLinked(g)).reduce((a, g) => a + graceTotal(x, g), 0);
+  const pending = gs.filter((g) => g.inv_pending).reduce((a, g) => a + graceTotal(x, g), 0);
+  return { gross, comp, net: gross - comp, excess, free, pending };
+}
+// ---------- património ----------
+const assetsOf = (x) => (D.assets ?? []).filter((a) => a.house_id === x.id && a.status === 'ativo');
+const assetValue = (x) => assetsOf(x).filter((a) => a.owner === 'fonsat' && a.unit_value != null).reduce((s, a) => s + a.qty * a.unit_value, 0);
+const assetUnknown = (x) => assetsOf(x).filter((a) => a.owner === 'fonsat' && a.unit_value == null).length;
 /** Situação de hoje: lotação, ocupação, custo do mês e custo por pessoa (custo ÷ quem lá está hoje). */
 /** Ocupação desconhecida: a casa nunca teve registos de ocupantes e ninguém confirmou que está vazia. */
 const occUnknown = (x) => !x.occ_checked && !D.stays.some((s) => s.house_id === x.id);
@@ -840,14 +894,14 @@ function viewMap() {
 }
 
 // ---------- ficha da casa ----------
-const TABS = [['ocupantes', 'Ocupantes'], ['custos', 'Custos'], ['dados', 'Dados'], ['historico', 'Histórico']];
+const TABS = [['ocupantes', 'Ocupantes'], ['custos', 'Custos'], ['dados', 'Dados'], ['patrimonio', 'Património'], ['investimentos', 'Investimentos'], ['carencias', 'Carências'], ['historico', 'Histórico']];
 function viewHouse(id) {
   const x = house(id);
   if (!x) return h('div', alert('bad', 'Alojamento inexistente ou fora da sua delegação.'), h('a', { href: '#/' }, '← Voltar'));
   if (isDir()) return viewHouseDir(x);
   const s = stats(x), occ = occupantsNow(x.id), url = mapUrl(x);
   const tab = TABS.some(([k]) => k === mem.tab) ? mem.tab : 'ocupantes';
-  const body = { ocupantes: tabOccupants, custos: tabCosts, dados: tabData, historico: tabHistory }[tab](x, s, occ);
+  const body = { ocupantes: tabOccupants, custos: tabCosts, dados: tabData, patrimonio: tabAssets, investimentos: tabInvest, carencias: tabGraces, historico: tabHistory }[tab](x, s, occ);
   return h('div',
     h('a', { href: `#/d/${x.delegation}`, class: 'back' }, icon('back'), delLabel(x.delegation)),
     h('div', { class: 'head' },
@@ -1119,7 +1173,7 @@ function reviewCard(x, c, showHouse = false) {
 function tabCosts(x) {
   const months = Array.from({ length: 7 }, (_, i) => addMonths(thisMonth(), 1 - i));
   const rows = months.map((m) => { const mc = monthCost(x, m);
-    return h('tr', { class: m === thisMonth() ? 'cur' : '' }, td(monthLabel(m)), td(eur(mc?.rent), true),
+    return h('tr', { class: m === thisMonth() ? 'cur' : '' }, td(monthLabel(m)), td(mc?.grace ? [eur(mc.rent), ' ', h('span', { class: 'muted small', title: `Renda ${eur(mc.rentContract)} − carência ${eur(mc.grace)}` }, 'carência')] : eur(mc?.rent), true),
       td(mc ? [eur(mc.expenses), ' ', h('span', { class: 'muted small' }, mc.adjusted ? 'real' : 'fixo')] : '—', true), td(eur(mc?.total), true),
       h('td', { class: 'acts' }, mc?.adjusted && !RO() ? h('button', { class: 'btn sm dng', title: mc.adj.note || '', onclick: () => confirm(`Apagar o valor real de ${monthLabel(m)}? Volta ao valor fixo.`) && act(() => api('DELETE', `/api/adjustments/${mc.adj.id}`), 'Valor real apagado.') }, 'Repor fixo') : null)); });
   const box = h('div');
@@ -1564,6 +1618,140 @@ function openUser(x, done) {
   d.querySelector('.db').replaceChildren(f);
 }
 
+// ---------- património, investimentos e carências (separadores da ficha) ----------
+// Gestor e coordenador (na sua delegação) registam; corrigir, transferir, abater e anular pedem ao coordenador o código do gestor.
+const canEditH = (x) => !RO() && (isGestor() || user.delegation === x.delegation);
+const histList = (hist) => (hist?.length ? h('ul', { class: 'hist' }, hist.map((r) => h('li', `${dateLabel(r.at.slice(0, 10))} · ${r.text} · ${r.by}`))) : null);
+const codeField = () => (isGestor() ? null : h('label', { class: 'f full code' }, h('span', icon('lock'), ' Código de autorização do gestor *'), h('input', { name: 'auth_code', type: 'password', autocomplete: 'off', required: true })));
+/** Janela com formulário que grava na API; fecha ao gravar. */
+function apiForm(title, fields, submit, okText, label = 'Guardar') {
+  const box = msgBox();
+  const f = h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(f)); if (await act(() => submit(b), okText, box)) d.close(); } },
+    ...fields, box, h('div', { class: 'acts' }, h('span'), h('button', { class: 'btn pri', type: 'submit' }, label)));
+  const d = dialog(title, f);
+  return d;
+}
+const ASSET_COLS = ['Artigo', 'Categoria', { t: 'Qtd.', n: true }, 'Aquisição', { t: 'Valor unit.', n: true }, { t: 'Total', n: true }, 'Estado', 'Observações', ''];
+function tabAssets(x) {
+  const ed = canEditH(x), all = (D.assets ?? []).filter((a) => a.house_id === x.id), act0 = all.filter((a) => a.status === 'ativo'), gone = all.filter((a) => a.status !== 'ativo');
+  const row = (a) => h('tr', { class: a.status !== 'ativo' ? 'off' : '' },
+    h('td', { class: 'wrap' }, h('b', a.name), a.owner === 'proprietario' ? h('span', { class: 'tag2 own' }, 'do proprietário') : null, histList(a.hist)),
+    td(a.category), td(a.qty, true), td(a.acquired ? dateLabel(a.acquired) : '—'),
+    td(a.owner === 'fonsat' ? (a.unit_value == null ? h('span', { class: 'warn-t' }, 'por preencher') : eur(a.unit_value)) : '—', true),
+    td(a.owner === 'fonsat' && a.unit_value != null ? eur(a.qty * a.unit_value, 0) : '—', true), td(a.condition), h('td', { class: 'wrap' }, a.notes || '—'),
+    h('td', { class: 'acts' }, a.status === 'ativo' && ed ? h('span', { class: 'inl' },
+      h('button', { class: 'btn sm', onclick: () => openTransferAsset(x, a) }, isGestor() ? null : icon('lock'), 'Transferir'),
+      h('button', { class: 'btn sm', onclick: () => openAsset(x, a) }, 'Corrigir'),
+      a.owner === 'fonsat' ? h('button', { class: 'btn sm dng', onclick: () => openWriteOff(x, a) }, 'Abater') : null) : a.status !== 'ativo' ? chip('', a.status === 'abatido' ? 'Abatido' : 'Transferido') : null));
+  return h('div',
+    h('section', { class: 'panel' }, h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', `Património · ${eur(assetValue(x), 0)} (Fonsat)`),
+      ed ? h('button', { class: 'btn pri sm', onclick: () => openAsset(x) }, icon('plus'), 'Novo artigo') : RO() ? chip('', icon('lock'), 'Só consulta') : null),
+      h('p', { class: 'help' }, 'Valor = quantidade × valor de aquisição unitário, sem depreciação. Os artigos do proprietário ficam registados mas não contam no valor.'),
+      act0.length ? table(ASSET_COLS, [...act0.filter((a) => a.owner === 'fonsat'), ...act0.filter((a) => a.owner !== 'fonsat')].map(row)) : h('p', { class: 'muted' }, 'Sem património registado.')),
+    gone.length ? h('details', { class: 'panel fold' }, h('summary', h('span', `Abatidos e transferidos (${gone.length})`)), table(ASSET_COLS, gone.map(row))) : null);
+}
+function openAsset(x, a = null) {
+  const C = D.catalog;
+  apiForm(a ? `Corrigir «${a.name}»` : 'Novo artigo', [
+    field('Nome *', h('input', { name: 'name', required: true, maxlength: 120, value: a?.name ?? '', placeholder: 'ex.: Cama individual' })),
+    field('Categoria', h('select', { name: 'category' }, C.assetCats.map((c) => h('option', { value: c, selected: a?.category === c }, c)))),
+    field('Quantidade *', h('input', { name: 'qty', type: 'number', min: 1, required: true, value: a?.qty ?? 1 })),
+    field('Data de aquisição', h('input', { name: 'acquired', type: 'date', value: a?.acquired ?? '', max: today() })),
+    field('Valor de aquisição unitário (€)', h('input', { name: 'unit_value', inputmode: 'decimal', value: a?.unit_value != null ? String(a.unit_value).replace('.', ',') : '' }), 'Deixe vazio se não souber: fica «por preencher».'),
+    field('Estado de conservação', h('select', { name: 'condition' }, C.conditions.map((c) => h('option', { value: c, selected: (a?.condition ?? 'Novo') === c }, c)))),
+    field('Pertence a', h('select', { name: 'owner' }, h('option', { value: 'fonsat', selected: a?.owner !== 'proprietario' }, 'Fonsat'), h('option', { value: 'proprietario', selected: a?.owner === 'proprietario' }, 'Proprietário do alojamento'))),
+    field('Observações', h('input', { name: 'notes', maxlength: 200, value: a?.notes ?? '' })),
+    a ? codeField() : null,
+  ], (b) => api('PUT', '/api/assets', { ...(a ? { id: a.id } : { house_id: x.id }), ...b }), a ? 'Artigo corrigido.' : 'Artigo registado.');
+}
+function openTransferAsset(x, a) {
+  const dests = D.houses.filter((y) => y.active && y.id !== x.id && canEditH(y)).sort((p, q) => p.name.localeCompare(q.name, 'pt', { numeric: true }));
+  if (!dests.length) { window.alert('Não há outro alojamento ativo para onde transferir.'); return; }
+  apiForm(`Transferir «${a.name}»`, [
+    field('Quantidade', h('input', { name: 'qty', type: 'number', min: 1, max: a.qty, value: a.qty, required: true }), `Tem ${a.qty}. Pode transferir só parte.`),
+    field('Para o alojamento', h('select', { name: 'to_house_id', required: true }, dests.map((y) => h('option', { value: y.id }, [y.name, y.region].filter(Boolean).join(' · '))))),
+    field('Data', h('input', { name: 'date', type: 'date', value: today(), required: true })),
+    field('Motivo', h('input', { name: 'reason', maxlength: 160, placeholder: 'ex.: alojamento fechado' })),
+    codeField(),
+  ], (b) => api('POST', `/api/assets/${a.id}/transfer`, b), 'Transferência registada.', 'Transferir');
+}
+function openWriteOff(x, a) {
+  apiForm(`Abater «${a.name}»`, [
+    field('Quantidade', h('input', { name: 'qty', type: 'number', min: 1, max: a.qty, value: 1, required: true })),
+    field('Data', h('input', { name: 'date', type: 'date', value: today(), required: true })),
+    h('label', { class: 'f full' }, 'Motivo *', h('input', { name: 'reason', required: true, maxlength: 160, placeholder: 'ex.: avariado, partido, deitado fora' })),
+    codeField(),
+  ], (b) => api('POST', `/api/assets/${a.id}/writeoff`, b), 'Abate registado (fica no histórico e sai do valor do património).', 'Registar abate');
+}
+function tabInvest(x) {
+  const ed = canEditH(x), list = investmentsOf(x.id), I = invSummary(x), gs = gracesOf(x.id);
+  const byCat = D.catalog.invCats.map((c) => [c, list.filter((v) => !v.void && v.category === c).reduce((a, v) => a + v.value, 0)]).filter(([, v]) => v);
+  return h('section', { class: 'panel' }, h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', `Investimentos · ${eur(I.gross, 0)} bruto`),
+    ed ? h('button', { class: 'btn pri sm', onclick: () => openInvest(x) }, icon('plus'), 'Registar investimento') : RO() ? chip('', icon('lock'), 'Só consulta') : null),
+    h('p', { class: 'help' }, 'Obras e serviços que ficam no alojamento. Não entram no custo mensal nem no custo por pessoa. Equipamentos e mobiliário registam-se em «Património» (sem duplicar valores).'),
+    h('div', { class: 'hsum' }, h('div', h('span', 'Bruto'), h('b', eur(I.gross, 0))), h('div', h('span', 'Compensado por carências'), h('b', I.comp ? `− ${eur(I.comp, 0)}` : '—')), h('div', h('span', 'Líquido Fonsat'), h('b', eur(I.net, 0)))),
+    byCat.length ? h('div', { class: 'legend' }, byCat.map(([c, v]) => h('span', h('b', eur(v, 0)), ` ${c}`))) : null,
+    list.length ? table(['Data', 'Descrição', 'Categoria', { t: 'Bruto', n: true }, { t: 'Carência', n: true }, { t: 'Líquido', n: true }, 'Observações', ''], list.map((v) => {
+      const c = Math.min(v.value, gs.filter((g) => g.investment_id === v.id).reduce((a, g) => a + graceTotal(x, g), 0));
+      return h('tr', { class: v.void ? 'void' : '' }, td(dateLabel(v.date)), h('td', { class: 'wrap' }, h('b', v.description), histList(v.hist)), td(v.category), td(eur(v.value), true), td(c ? `− ${eur(c, 0)}` : '—', true), td(eur(v.value - c), true), h('td', { class: 'wrap' }, v.notes || '—'),
+        h('td', { class: 'acts' }, v.void ? chip('', 'Anulado') : ed ? h('span', { class: 'inl' }, h('button', { class: 'btn sm', onclick: () => openInvest(x, v) }, isGestor() ? null : icon('lock'), 'Corrigir'),
+          h('button', { class: 'btn sm dng', onclick: () => openVoid('investments', v.id, `Anular «${v.description}»`) }, 'Anular')) : null)); })) : h('p', { class: 'muted' }, 'Sem investimentos registados.'));
+}
+function openInvest(x, v = null) {
+  apiForm(v ? 'Corrigir investimento' : 'Registar investimento', [
+    field('Data *', h('input', { type: 'date', name: 'date', value: v?.date ?? today(), required: true })),
+    field('Categoria', h('select', { name: 'category' }, D.catalog.invCats.map((c) => h('option', { value: c, selected: v?.category === c }, c)))),
+    h('label', { class: 'f full' }, 'Descrição *', h('input', { name: 'description', required: true, maxlength: 120, value: v?.description ?? '' })),
+    field('Valor (€) *', h('input', { name: 'value', inputmode: 'decimal', required: true, value: v ? String(v.value).replace('.', ',') : '' })),
+    field('Observações', h('input', { name: 'notes', maxlength: 200, value: v?.notes ?? '', placeholder: 'ex.: n.º da fatura, fornecedor' })),
+    v ? codeField() : null,
+  ], (b) => api('PUT', '/api/investments', { ...(v ? { id: v.id } : { house_id: x.id }), ...b }), v ? 'Investimento corrigido.' : 'Investimento registado.');
+}
+function openVoid(kind, id, title) {
+  apiForm(title, [h('label', { class: 'f full' }, 'Motivo da anulação *', h('input', { name: 'reason', required: true, maxlength: 160 })), h('p', { class: 'help full' }, 'Não se apaga: fica no histórico como anulado e deixa de contar.'), codeField()],
+    (b) => api('POST', `/api/${kind}/${id}/void`, b), kind === 'investments' ? 'Investimento anulado (fica no histórico).' : 'Carência anulada (fica no histórico).', 'Anular');
+}
+function tabGraces(x) {
+  const ed = canEditH(x), I = invSummary(x), cur = today();
+  const all = (D.graces ?? []).filter((g) => g.house_id === x.id), invs = investmentsOf(x.id);
+  const invName = (g) => (g.inv_pending ? h('span', { class: 'warn-t' }, 'Obra ainda não registada') : g.investment_id ? invs.find((v) => v.id === g.investment_id)?.description ?? '—' : h('span', { class: 'muted' }, 'Sem obra (desconto)'));
+  return h('div',
+    h('section', { class: 'panel' }, h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Períodos de carência'),
+      ed ? h('button', { class: 'btn pri sm', onclick: () => openGrace(x) }, icon('plus'), 'Registar carência') : RO() ? chip('', icon('lock'), 'Só consulta') : null),
+      h('p', { class: 'help' }, 'Ligada a uma obra: compensa o investimento (investimento líquido) e não baixa o custo mensal. Sem obra: é um desconto e baixa o custo mensal desses meses. Assim a compensação nunca conta duas vezes. A carência não mexe no património.'),
+      all.length ? table(['Período', 'Tipo', { t: 'Dispensado/mês', n: true }, { t: 'Total previsto', n: true }, { t: 'Até hoje', n: true }, 'Motivo', 'Associada a', ''], all.map((g) => h('tr', { class: g.void ? 'void' : '' },
+        td(`${dateLabel(g.start_date)} – ${dateLabel(g.end_date)}`), td(g.type === 'total' ? 'Total' : 'Parcial'), td(g.type === 'total' ? 'renda toda' : eur(g.amount), true),
+        td(eur(graceTotal(x, g), 0), true), td(eur(graceTotal(x, g, cur), 0), true),
+        h('td', { class: 'wrap' }, g.reason, histList(g.hist)), h('td', { class: 'wrap' }, invName(g)),
+        h('td', { class: 'acts' }, g.void ? chip('', 'Anulada') : ed ? h('span', { class: 'inl' }, h('button', { class: 'btn sm', onclick: () => openGrace(x, g) }, isGestor() ? null : icon('lock'), 'Corrigir'),
+          h('button', { class: 'btn sm dng', onclick: () => openVoid('graces', g.id, 'Anular carência') }, 'Anular')) : null)))) : h('p', { class: 'muted' }, 'Sem carências registadas.')),
+    h('section', { class: 'panel' }, h('h2', 'Investimento e compensação'),
+      h('div', { class: 'hsum' }, h('div', h('span', 'Investimento bruto'), h('b', eur(I.gross, 0))), h('div', h('span', 'Compensado por carências'), h('b', I.comp ? `− ${eur(I.comp, 0)}` : '—')), h('div', h('span', 'Investimento líquido Fonsat'), h('b', eur(I.net, 0)))),
+      I.free ? h('p', { class: 'help sp' }, `Carências sem obra: ${eur(I.free, 0)} (já descontadas no custo mensal).`) : null,
+      I.pending ? alert('warn', `${eur(I.pending, 0)} de carência por obras ainda sem o investimento registado: registe a obra em «Investimentos» e associe-a.`) : null,
+      I.excess ? alert('warn', `A carência excede o valor da obra em ${eur(I.excess, 0)}: o investimento líquido fica em 0 e o excesso não se conta.`) : null));
+}
+function openGrace(x, g = null) {
+  const invs = investmentsOf(x.id).filter((v) => !v.void);
+  const type = h('select', { name: 'type', onchange: () => { amount.disabled = type.value === 'total'; } }, h('option', { value: 'total', selected: g?.type !== 'parcial' }, 'Total (não paga renda)'), h('option', { value: 'parcial', selected: g?.type === 'parcial' }, 'Parcial'));
+  const amount = h('input', { name: 'amount', inputmode: 'decimal', value: g?.amount != null ? String(g.amount).replace('.', ',') : '', disabled: g?.type !== 'parcial' });
+  apiForm(g ? 'Corrigir carência' : 'Registar carência', [
+    field('Início *', h('input', { type: 'date', name: 'start_date', value: g?.start_date ?? today(), required: true })),
+    field('Fim *', h('input', { type: 'date', name: 'end_date', value: g?.end_date ?? '', required: true })),
+    field('Tipo', type),
+    field('Valor dispensado por mês (€)', amount, `Renda atual: ${eur(x.rent)}. Nos meses incompletos conta proporcionalmente aos dias.`),
+    h('label', { class: 'f full' }, 'Motivo *', h('input', { name: 'reason', required: true, maxlength: 160, value: g?.reason ?? '', placeholder: 'ex.: compensação pelas obras da cozinha' })),
+    h('label', { class: 'f full' }, 'Associada a investimento / obra', h('select', { name: 'investment_id' }, h('option', { value: '' }, 'Não: é um desconto (baixa o custo mensal)'),
+      invs.map((v) => h('option', { value: v.id, selected: g?.investment_id === v.id }, `${v.description} · ${eur(v.value, 0)} (${dateLabel(v.date)})`)),
+      h('option', { value: 'pendente', selected: !!g?.inv_pending }, 'Obra ainda não registada (fica por confirmar)'))),
+    g ? codeField() : null,
+  ], (b) => {
+    const overlap = gracesOf(x.id).find((q) => q.id !== g?.id && q.start_date <= b.end_date && b.start_date <= q.end_date);
+    if (overlap && !confirm(`Já há uma carência neste período (${dateLabel(overlap.start_date)} – ${dateLabel(overlap.end_date)}). Registar mesmo assim?`)) return Promise.reject(Object.assign(new Error('Cancelado: nada foi gravado.'), { status: 0 }));
+    return api('PUT', '/api/graces', { ...(g ? { id: g.id } : { house_id: x.id }), ...b });
+  }, g ? 'Carência corrigida.' : 'Carência registada.');
+}
+
 // ---------- Visão do Diretor (só consulta) ----------
 // Camadas delegação › região › alojamento (árvore ou cartões), entradas e saídas, histórico de 12 meses.
 // Custo por pessoa = custo ÷ pessoas alojadas, ponderado nos totais (só alojamentos com custo e com pessoas).
@@ -1608,6 +1796,11 @@ function agg(list, m = thisMonth()) {
     perPerson: ppPeople ? ppCost / ppPeople : null, ppBase: withPP.length, ppOf: F.filter(([, s]) => s.used == null || s.used > 0).length,
     empty: empty.length, emptyCost: empty.reduce((a, [, s]) => a + (s.cost ?? 0), 0) };
 }
+/** Investimento (bruto, compensado, líquido), descontos sem obra e património de uma lista de alojamentos (ativos e inativos). */
+function invAgg(list) {
+  const I = list.map(invSummary), s = (k) => I.reduce((a, q) => a + q[k], 0);
+  return { inv: s('gross'), comp: s('comp'), net: s('net'), graceFree: s('free'), assets: list.reduce((a, x) => a + assetValue(x), 0) };
+}
 const stOf = (A) => (A.perPerson == null ? 'grey' : LIMIT() == null ? 'none' : A.perPerson > LIMIT() ? 'red' : 'green');
 /** Entradas e saídas do mês e o que mexeram no custo por pessoa face ao mês anterior (mesma base do custo ponderado). */
 function moves(list, m = thisMonth()) {
@@ -1625,7 +1818,11 @@ function moves(list, m = thisMonth()) {
 /** Dados que a equipa ainda está a completar (neutro: para o Diretor não são alertas). */
 function pendingData(x) {
   if (!x.active) return [];
-  return [x.rent == null ? 'renda por preencher' : null, x.capacity == null ? 'lotação por preencher' : null, occUnknown(x) ? 'ocupação por confirmar' : null].filter(Boolean);
+  const I = invSummary(x), nv = assetUnknown(x);
+  return [x.rent == null ? 'renda por preencher' : null, x.capacity == null ? 'lotação por preencher' : null, occUnknown(x) ? 'ocupação por confirmar' : null,
+    nv ? `${nv} artigo${nv === 1 ? '' : 's'} do património sem valor de compra` : null,
+    I.pending ? `carência por obras (${eur(I.pending, 0)}) sem a obra registada` : null,
+    I.excess ? `carência excede o valor da obra em ${eur(I.excess, 0)}` : null].filter(Boolean);
 }
 const sgn = (v) => (v > 0.5 ? '+' : v < -0.5 ? '−' : '');
 const deltaEl = (M) => (M.d == null ? h('span', { class: 'muted' }, '—')
@@ -1755,7 +1952,7 @@ function viewDirector() {
   const dep = list.filter((x) => x.active && x.deposit_amount != null);
   return h('div',
     h('div', { class: 'head' }, h('div', h('h1', 'Visão do Diretor'), h('div', { class: 'sub' }, `Todas as delegações · ${monthLabel(thisMonth())} · `, lim != null ? `limite ${eur(lim, 0)} por pessoa` : h('a', { href: '#/definicoes' }, 'definir o limite por pessoa'))),
-      h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
+      h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/patrimonio' }, icon('box'), 'Património'), h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
     h('div', { class: 'kgrid k6' },
       kpi(h('span', icon('users'), 'Pessoas alojadas'), num(A.people), 'nos alojamentos ativos'),
       kpi(h('span', icon('bed'), 'Camas livres'), num(A.free), `${pct(A.cap ? (A.usedKnownCap / A.cap) * 100 : null)} de ocupação`),
@@ -1774,22 +1971,61 @@ function viewDirector() {
         h('span', h('span', { class: 'occ' }, h('span', { class: 'bar' }, h('span', { class: 'lo', style: 'width:35%' }))), `ocupação abaixo de ${LOWP()}`),
         mode === 'arvore' ? [h('span', h('span', { class: 'dlt up' }, '▲'), 'custo por pessoa subiu'), h('span', h('span', { class: 'dlt down' }, '▼'), 'desceu')] : null)),
     historyPanel(),
+    h('div', { class: 'grid2' },
+    (() => { const V = invAgg(list); return h('section', { class: 'panel' }, h('h2', 'Investimento e património'),
+      h('dl', { class: 'facts tight' }, h('dt', 'Investimento bruto'), h('dd', eur(V.inv, 0)), h('dt', 'Compensado por carências'), h('dd', V.comp ? `− ${eur(V.comp, 0)}` : '—'),
+        h('dt', h('b', 'Investimento líquido')), h('dd', h('b', eur(V.net, 0))), h('dt', 'Descontos de renda sem obra'), h('dd', eur(V.graceFree, 0)),
+        h('dt', 'Património Fonsat'), h('dd', h('a', { href: '#/patrimonio' }, eur(V.assets, 0))))); })(),
     h('section', { class: 'panel' }, h('h2', 'Contratos e cauções'),
       h('dl', { class: 'facts tight' },
         h('dt', 'Contratos a terminar (90 dias)'), h('dd', String(contracts.filter((x) => daysUntil(x.contract_end) >= 0).length)),
         h('dt', 'Contratos já terminados'), h('dd', String(contracts.filter((x) => daysUntil(x.contract_end) < 0).length)),
         h('dt', 'Cauções registadas'), h('dd', `${eur(dep.reduce((s, x) => s + x.deposit_amount, 0), 0)} · ${dep.length} alojamento${dep.length === 1 ? '' : 's'}`),
         h('dt', 'Das quais disponíveis'), h('dd', eur(dep.filter((x) => x.deposit_available).reduce((s, x) => s + x.deposit_amount, 0), 0))),
-      contracts.length ? h('details', { class: 'fold sp' }, h('summary', h('span', { class: 'small' }, 'Ver contratos')), table(['Alojamento', 'Fim', { t: 'Dias', n: true }], contracts.map((x) => { const d = daysUntil(x.contract_end); return h('tr', td(houseLink(x)), td(dateLabel(x.contract_end)), td(d < 0 ? 'terminou' : d, true)); }))) : null),
+      contracts.length ? h('details', { class: 'fold sp' }, h('summary', h('span', { class: 'small' }, 'Ver contratos')), table(['Alojamento', 'Fim', { t: 'Dias', n: true }], contracts.map((x) => { const d = daysUntil(x.contract_end); return h('tr', td(houseLink(x)), td(dateLabel(x.contract_end)), td(d < 0 ? 'terminou' : d, true)); }))) : null)),
     pend.length ? h('details', { class: 'panel fold pendp' }, h('summary', h('span', 'Dados por confirmar ', chip('', `${pend.length} alojamento${pend.length === 1 ? '' : 's'}`)), h('span', { class: 'small muted' }, 'informação que a equipa ainda está a completar')),
       h('ul', { class: 'pend' }, pend.map(([x, p]) => h('li', houseLink(x), h('span', { class: 'muted' }, `${REG(x)} · ${DEL_SHORT[x.delegation]}`), h('span', p.join(' · ')))))) : null);
 }
 /** Ficha para o Diretor: números, funcionários (nome, profissão, entrada, quarto), custos e dados. Só consulta. */
-const DIR_TABS = [['funcionarios', 'Funcionários'], ['custos', 'Custos'], ['dados', 'Dados']];
+const DIR_TABS = [['resumo', 'Resumo'], ['funcionarios', 'Funcionários'], ['custos', 'Custos'], ['investimentos', 'Investimentos'], ['patrimonio', 'Património'], ['carencias', 'Carências'], ['contrato', 'Contrato e caução']];
+/** Pessoas necessárias para o custo por pessoa ficar no limite, sem passar a lotação. */
+function needFor(s) {
+  const lim = LIMIT();
+  if (s.cost == null || lim == null) return { text: lim == null ? 'sem limite definido' : '—' };
+  const n = Math.max(1, Math.ceil(s.cost / lim));
+  if (s.cap != null && n > s.cap) return { n, text: `nem cheio chega (${eur(s.cost / s.cap, 0)}/pessoa)`, bad: true };
+  if (s.used != null && s.used >= n) return { n, text: `já cumpre (mín. ${n})`, ok: true };
+  return { n, text: `${n} pessoas${s.used != null ? ` (+${n - s.used})` : ''}${s.cap == null ? ' · lotação ?' : ''}` };
+}
+function tabSummaryDir(x) {
+  const mc = monthCost(x, thisMonth()), I = invSummary(x), dd = (l, v) => [h('dt', l), h('dd', v)];
+  return h('div', { class: 'cols' },
+    h('section', { class: 'panel' }, h('h2', 'Custo deste mês'),
+      h('dl', { class: 'facts' }, ...dd('Renda', eur(mc?.rentContract)), mc?.grace ? dd('Carência sem obra', `− ${eur(mc.grace)}`) : [],
+        ...dd('Despesas', mc ? [eur(mc.expenses), ' ', h('span', { class: 'muted small' }, mc.adjusted ? 'reais' : 'fixas')] : '—'), ...dd('Total', h('b', eur(mc?.total)))),
+      h('h3', 'Fora do custo mensal'),
+      h('dl', { class: 'facts' }, ...dd('Investimento bruto', eur(I.gross, 0)), ...dd('Compensado por carências', I.comp ? `− ${eur(I.comp, 0)}` : '—'), ...dd('Investimento líquido', h('b', eur(I.net, 0))),
+        ...dd('Património Fonsat', eur(assetValue(x), 0)), ...dd('Caução', depositInfo(x)))),
+    locationBlock(x));
+}
+function tabContractDir(x) {
+  const c = contractInfo(x), dd = (l, v) => [h('dt', l), h('dd', v)];
+  const rh = (D.rentHist ?? []).filter((r) => r.house_id === x.id);
+  return h('div', { class: 'cols' },
+    h('section', { class: 'panel' }, h('h2', 'Contrato'),
+      h('dl', { class: 'facts' }, ...dd('Proprietário', x.owner_name || '—'), ...dd('Início', dateLabel(x.contract_start)),
+        ...dd('Fim', x.contract_end ? h('span', { class: c.level ? `${c.level}-t` : '' }, c.text) : h('span', { class: 'muted' }, 'sem fim definido')),
+        ...dd('Renda atual', [eur(x.rent), x.rent_due_day ? h('span', { class: 'muted' }, ` · vence a dia ${x.rent_due_day}`) : null])),
+      h('h3', 'Histórico da renda'),
+      rh.length ? table(['Data', { t: 'Renda', n: true }, 'Registado por'], [...rh].reverse().map((r) => h('tr', td(dateLabel(r.at.slice(0, 10))), td(r.create ? eur(r.after) : [h('span', { class: 'muted' }, `${eur(r.before)} → `), eur(r.after)], true), td(r.by))))
+        : h('p', { class: 'muted' }, 'Sem alterações registadas.')),
+    h('section', { class: 'panel' }, h('h2', 'Caução'),
+      h('dl', { class: 'facts' }, ...dd('Valor', eur(x.deposit_amount)), ...dd('Disponível', x.deposit_amount == null ? '—' : x.deposit_available ? 'sim' : 'não'))));
+}
 function viewHouseDir(x) {
-  const s = fin(x), p = pendingData(x);
-  const tab = DIR_TABS.some(([k]) => k === mem.dtab) ? mem.dtab : 'funcionarios';
-  const body = { funcionarios: tabWorkersDir, custos: tabCosts, dados: (y) => h('div', tabDataMain(y, contractInfo(y)), roomsPanel(y)) }[tab](x, s);
+  const s = fin(x), p = pendingData(x), need = needFor(s);
+  const tab = DIR_TABS.some(([k]) => k === mem.dtab) ? mem.dtab : 'resumo';
+  const body = { resumo: tabSummaryDir, funcionarios: tabWorkersDir, custos: tabCosts, investimentos: tabInvest, patrimonio: tabAssets, carencias: tabGraces, contrato: tabContractDir }[tab](x, s);
   return h('div',
     h('a', { href: '#/', class: 'back' }, icon('back'), 'Visão do Diretor'),
     h('div', { class: 'head' },
@@ -1798,11 +2034,10 @@ function viewHouseDir(x) {
     p.length ? h('p', { class: 'pendline' }, h('b', 'Dados por confirmar: '), p.join(' · ')) : null,
     h('div', { class: 'kpis' },
       kpi(h('span', icon('users'), 'Pessoas alojadas'), s.used == null ? '?' : h('span', num(s.used), s.cap != null ? h('small', ` / ${s.cap} camas`) : h('small', ' · lotação ?')), s.lowOcc ? `ocupação abaixo de ${LOWP()}` : null, '', occBar(s.used ?? 0, s.cap)),
-      kpi('Camas livres', s.cap != null && s.used != null ? Math.max(0, s.cap - s.used) : '—', null),
       kpi('Custo mensal', h('span', eur(s.cost, 0), noRentMark(s)), `${monthLabel(thisMonth())} · renda + despesas`),
       kpi('Custo por pessoa', eur(s.perPerson, 0), s.why, s.state === 'red' ? 'bad' : s.state === 'green' ? 'good' : 'main'),
-      kpi('Custo por cama', eur(s.perBed, 0), s.cap == null ? 'lotação desconhecida' : 'se estivesse cheio')),
-    locationBlock(x),
+      kpi('Custo por cama', eur(s.perBed, 0), s.cap == null ? 'lotação desconhecida' : 'se estivesse cheio'),
+      kpi('Para o limite', need.n ? `${need.n} pessoas` : '—', need.text, need.bad ? 'bad' : need.ok ? 'good' : '')),
     h('div', { class: 'tabs', role: 'tablist' }, DIR_TABS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.dtab = k; remember(); render(); } }, l))),
     body);
 }
@@ -1815,6 +2050,79 @@ function tabWorkersDir(x, s) {
       return h('tr', h('td', h('b', w?.name ?? '—'), st.start_date.startsWith(cur) ? h('span', { class: 'tag2' }, 'entrou este mês') : null), td(w?.profession || h('span', { class: 'muted' }, '—')), td(dateLabel(st.start_date)), td(roomName(st.room_id) ?? h('span', { class: 'muted' }, '—'))); }))
       : h('p', { class: 'muted' }, s.used == null ? 'A ocupação deste alojamento ainda está por confirmar.' : 'Ninguém alojado neste momento.'),
     h('p', { class: 'help' }, 'Só nome, profissão, data de entrada e quarto: sem contactos nem documentos. Entradas, saídas e transferências são feitas pelo gestor e pelos coordenadores.'));
+}
+// --- Património (Diretor: só consulta; quem regista é o gestor ou o coordenador, na ficha) ---
+const PAT = { open: new Set(), cats: new Set(), del: '' };
+const fonsatAssets = (list) => list.filter((x) => x.active).flatMap((x) => assetsOf(x).filter((a) => a.owner === 'fonsat').map((a) => ({ ...a, x })));
+function patSum(list) {
+  const it = fonsatAssets(list);
+  return { units: it.reduce((s, a) => s + a.qty, 0), value: it.filter((a) => a.unit_value != null).reduce((s, a) => s + a.qty * a.unit_value, 0), noValue: it.filter((a) => a.unit_value == null).length, items: it };
+}
+const patHead = (first) => h('thead', h('tr', h('th', first), h('th', { class: 'n' }, first.startsWith('Artigo') ? 'Alojamentos' : 'Registos'), h('th', { class: 'n' }, 'Unidades'), h('th', { class: 'n' }, 'Valor'), h('th', { class: 'n' }, 'Sem valor de compra')));
+const patCols = () => h('colgroup', h('col', { class: 'c-nm' }), h('col'), h('col'), h('col'), h('col'));
+/** Por artigo (camas, televisões, sofás…): totais por categoria e, ao abrir, onde está cada um. */
+function itemsTree() {
+  const list = D.houses.filter((x) => !PAT.del || x.delegation === PAT.del), T = patSum(list);
+  const cats = [...D.catalog.assetCats, ...new Set(T.items.map((a) => a.category).filter((c) => !D.catalog.assetCats.includes(c)))];
+  const rows = cats.flatMap((c) => {
+    const it = T.items.filter((a) => a.category === c), open = PAT.cats.has(c), houses = new Set(it.map((a) => a.x.id)).size;
+    const units = it.reduce((q, a) => q + a.qty, 0), value = it.filter((a) => a.unit_value != null).reduce((q, a) => q + a.qty * a.unit_value, 0), nv = it.filter((a) => a.unit_value == null).length;
+    const bad = it.filter((a) => ['Mau', 'Avariado'].includes(a.condition)).reduce((q, a) => q + a.qty, 0);
+    if (!it.length) return [h('tr', { class: 'lv0 off' }, h('td', { class: 'nm' }, h('span', { class: 'tw-i' }), h('span', { class: 'nmt' }, h('b', c), h('small', 'sem registos da Fonsat'))), td('—', true), td('—', true), td('—', true), td('—', true))];
+    const out = [h('tr', { class: 'lv0 link', onclick: () => { if (open) PAT.cats.delete(c); else PAT.cats.add(c); render(); }, 'aria-expanded': String(open) },
+      h('td', { class: 'nm' }, h('span', { class: 'tw-i' }, h('span', { class: `car${open ? ' o' : ''}` }, '▸')), h('span', { class: 'nmt' }, h('b', c), h('small', bad ? `${bad} un. em mau estado ou avariadas` : 'em bom estado ou razoável'))),
+      td(num(houses), true), td(num(units), true), td(eur(value, 0), true), h('td', { class: 'n' }, nv ? h('span', { class: 'muted' }, `${nv} por confirmar`) : '—'))];
+    if (open) for (const a of [...it].sort((p, q) => p.x.delegation.localeCompare(q.x.delegation) || REG(p.x).localeCompare(REG(q.x)) || p.x.name.localeCompare(q.x.name)))
+      out.push(h('tr', { class: 'lv1 item' },
+        h('td', { class: 'nm' }, h('span', { class: 'tw-i' }), h('span', { class: 'nmt' }, houseLink(a.x), h('small', `${REG(a.x)} · ${DEL_SHORT[a.x.delegation]} · ${a.name} · ${a.condition}`))),
+        td('', true), td(`${a.qty} un.`, true), td(a.unit_value != null ? eur(a.qty * a.unit_value, 0) : h('span', { class: 'muted' }, 'sem valor'), true),
+        h('td', { class: 'n' }, h('span', { class: 'muted' }, a.unit_value != null ? `${eur(a.unit_value, 0)}/un.` : 'por confirmar'))));
+    return out;
+  });
+  return h('div',
+    h('div', { class: 'toolbar' }, seg([['', 'Todas'], ...D.delegations], PAT.del, (v) => { PAT.del = v; render(); })),
+    h('div', { class: 'tw tree pat' }, h('table', patCols(), patHead('Artigo · onde está'),
+      h('tbody', rows, h('tr', { class: 'tot' }, h('td', { class: 'nm' }, h('span', { class: 'tw-i' }), h('b', 'Total')), td(num(new Set(T.items.map((a) => a.x.id)).size), true), td(num(T.units), true), td(eur(T.value, 0), true), td(T.noValue ? `${T.noValue} por confirmar` : '—', true))))));
+}
+function viewAssetsDir() {
+  const T = patSum(D.houses), active = D.houses.filter((x) => x.active);
+  const nHouses = active.filter((x) => fonsatAssets([x]).length).length;
+  const row = (g, depth) => {
+    const P = patSum(g.list), isH = g.kind === 'h', id = isH ? `h:${g.x.id}` : g.kind === 'd' ? `d:${g.key}` : `r:${g.d}|${g.key}`, open = PAT.open.has(id);
+    const nAct = g.list.filter((x) => x.active).length;
+    const out = [h('tr', { class: `lv${depth} link`, onclick: () => { if (open) PAT.open.delete(id); else PAT.open.add(id); render(); }, 'aria-expanded': String(open) },
+      h('td', { class: 'nm' }, h('span', { class: 'tw-i' }, h('span', { class: `car${open ? ' o' : ''}` }, '▸')),
+        h('span', { class: 'nmt' }, h('b', g.label), h('small', isH ? `${REG(g.x)} · ${DEL_SHORT[g.x.delegation]}` : `${nAct} alojamento${nAct === 1 ? '' : 's'}`))),
+      td(num(P.items.length), true), td(num(P.units), true), td(eur(P.value, 0), true),
+      h('td', { class: 'n' }, P.noValue ? h('span', { class: 'muted' }, `${P.noValue} por confirmar`) : '—'))];
+    if (open && !isH) for (const c of groupsOf(g.kind === 'd' ? g.key : g.d, g.kind === 'r' ? g.key : '')) out.push(...row(c, depth + 1));
+    if (open && isH) {
+      out.push(h('tr', { class: `lv${depth + 1} item` }, h('td', { class: 'nm', colspan: 5 }, P.items.length ? null : h('span', { class: 'muted' }, 'Sem património Fonsat registado. '), h('a', { href: `#/casa/${g.x.id}`, onclick: () => { mem.dtab = 'patrimonio'; remember(); } }, 'Abrir a ficha →'))));
+      for (const a of P.items) out.push(h('tr', { class: `lv${depth + 1} item` },
+        h('td', { class: 'nm' }, h('span', { class: 'tw-i' }), h('span', { class: 'nmt' }, h('span', a.name), h('small', `${a.category} · ${a.condition}${a.unit_value != null ? ` · ${eur(a.unit_value, 0)}/un.` : ''}${a.acquired ? ` · desde ${dateLabel(a.acquired)}` : ''}`))),
+        td('', true), td(`${a.qty} un.`, true), td(a.unit_value != null ? eur(a.qty * a.unit_value, 0) : h('span', { class: 'muted' }, 'sem valor'), true), h('td', { class: 'n' }, a.unit_value != null ? '' : h('span', { class: 'muted' }, 'por confirmar'))));
+    }
+    return out;
+  };
+  const allOpen = D.delegations.every(([k]) => PAT.open.has(`d:${k}`)), mode = mem.pat ?? 'aloj';
+  return h('div',
+    h('a', { href: '#/', class: 'back' }, icon('back'), 'Visão do Diretor'),
+    h('div', { class: 'head' }, h('div', h('h1', 'Património'), h('div', { class: 'sub' }, 'Todas as delegações · bens da Fonsat nos alojamentos · valor de aquisição, sem depreciação')), chip('', icon('lock'), 'Só consulta')),
+    h('div', { class: 'kgrid' },
+      kpi(h('span', icon('box'), 'Valor do património'), eur(T.value, 0), 'valor de aquisição'),
+      kpi('Unidades', num(T.units), `${num(T.items.length)} registo${T.items.length === 1 ? '' : 's'}`),
+      kpi(h('span', icon('building'), 'Alojamentos com património'), num(nHouses), `de ${active.length} ativos`),
+      kpi('Sem valor de compra', num(T.noValue), T.noValue === 1 ? 'registo por confirmar' : 'registos por confirmar')),
+    h('section', { class: 'panel' },
+      h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', mode === 'item' ? 'Por artigo' : 'Por delegação, região e alojamento'),
+        h('span', { class: 'inl' }, mode === 'item' ? null : h('button', { class: 'btn ghost sm', onclick: () => { PAT.open.clear(); if (!allOpen) D.delegations.forEach(([k]) => PAT.open.add(`d:${k}`)); render(); } }, allOpen ? 'Fechar tudo' : 'Abrir delegações'),
+          seg([['aloj', 'Por alojamento', 'building'], ['item', 'Por artigo', 'box']], mode, (v) => { mem.pat = v; remember(); render(); }))),
+      mode === 'item' ? itemsTree() : h('div', { class: 'tw tree pat' }, h('table', patCols(), patHead('Delegação · região · alojamento'),
+        h('tbody', groupsOf('', '').flatMap((g) => row(g, 0)),
+          h('tr', { class: 'tot' }, h('td', { class: 'nm' }, h('span', { class: 'tw-i' }), h('b', 'Total')), td(num(T.items.length), true), td(num(T.units), true), td(eur(T.value, 0), true), td(T.noValue ? `${T.noValue} por confirmar` : '—', true))))),
+      h('p', { class: 'help' }, 'O património é registado pelo gestor ou pelo coordenador na ficha de cada alojamento (incluindo transferências e abates). Só conta o que é da Fonsat; o que pertence ao proprietário não entra.')),
+    T.noValue ? h('details', { class: 'panel fold pendp' }, h('summary', h('span', 'Sem valor de compra ', chip('', `${T.noValue} registo${T.noValue === 1 ? '' : 's'}`)), h('span', { class: 'small muted' }, 'dados por confirmar: o valor total ainda não os inclui')),
+      h('ul', { class: 'pend' }, T.items.filter((a) => a.unit_value == null).map((a) => h('li', houseLink(a.x), h('span', { class: 'muted' }, `${REG(a.x)} · ${DEL_SHORT[a.x.delegation]}`), h('span', `${a.name} · ${a.qty} un.`))))) : null);
 }
 function viewDirSettings() {
   const S = DIRS(), box = msgBox();
@@ -1840,7 +2148,7 @@ function side(route) {
   el.append(
     h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Alojamentos'))),
     isDir() ? h('nav', { 'aria-label': 'Principal' },
-      h('div', { class: 'sec' }, 'Visão do Diretor'), link('', 'Painel', 'euro'), link('mapa', 'Mapa', 'map'),
+      h('div', { class: 'sec' }, 'Visão do Diretor'), link('', 'Painel', 'euro'), link('patrimonio', 'Património', 'box'), link('mapa', 'Mapa', 'map'),
       h('div', { class: 'sec' }, 'Geral'), link('definicoes', 'Definições', 'gear')) :
     h('nav', { 'aria-label': 'Principal' },
       seesAll() ? link('', 'Painel', 'home') : null,
@@ -1871,14 +2179,14 @@ function render() {
   if (!D && !user.mustChange) { main.replaceChildren(h('p', { class: 'muted' }, 'A carregar…')); return; }
   if (user.mustChange) { document.getElementById('side').replaceChildren(); document.body.classList.add('anon'); main.replaceChildren(viewNewPassword()); return; }
   // diretor: só a Visão do Diretor, o mapa, as fichas e as suas definições
-  if (isDir() && !(route === '' || route === 'mapa' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
+  if (isDir() && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
   if (route === 'utilizadores' && !isGestor()) route = '';
   document.getElementById('tip')?.setAttribute('hidden', '');
   if (!seesAll() && (route === '' || (/^d\//.test(route) && route !== `d/${user.delegation}`))) { route = `d/${user.delegation}`; history.replaceState(null, '', `#/${route}`); }
   side(route);
   const mh = /^casa\/(\d+)$/.exec(route), md = /^d\/(\w+)$/.exec(route);
   const node = mh ? viewHouse(Number(mh[1])) : md && D.delegations.some(([k]) => k === md[1]) ? viewDelegation(md[1])
-    : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? viewDirector() : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
+    : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
   // animação de entrada só quando muda de página; mensagens de confirmação só animam a primeira vez
   const routeChanged = route !== lastRoute; lastRoute = route;
   node.classList?.toggle('enter', routeChanged);

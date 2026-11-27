@@ -62,6 +62,7 @@ await db.tx(async (t) => {
     const inIds = ids.length ? `(${ids.join(',')})` : '(NULL)';
     await t.run(`DELETE FROM stays WHERE house_id IN ${inIds}`);
     await t.run(`DELETE FROM expense_adjustments WHERE house_id IN ${inIds}`);
+    for (const tb of ['graces', 'investments', 'assets']) await t.run(`DELETE FROM ${tb} WHERE house_id IN ${inIds}`); // dados de teste da delegação
     await t.run(`DELETE FROM houses WHERE id IN ${inIds}`);
     await t.run('DELETE FROM workers WHERE delegation=? AND id NOT IN (SELECT worker_id FROM stays)', [del]);
     await t.run('DELETE FROM audit WHERE delegation=?', [del]);
