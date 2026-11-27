@@ -28,6 +28,13 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 | **Gestor** | Todas as delegações e o painel geral | Tudo: alterar, importar e exportar em todas. Gere os **utilizadores** e o código de autorização. |
 | **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação. Alterar casas já criadas pede o código do gestor. |
 | **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Só ver.** Pode exportar Excel e ver telefones. **Não** vê o histórico de edições, não importa e não altera nada. |
+| **Diretor** (27/11/2026, fase 1) | Todas as delegações, na **Visão do Diretor** | **Só consulta.** Dos funcionários vê só nome, profissão, entrada e quarto: sem telefones, empresa, motivos nem listas semanais (o servidor nem os envia). Só altera as suas definições: **limite de custo por pessoa** (vazio = sem limite) e **ocupação mínima** (50 % por omissão), com histórico. Não exporta Excel nem vê o histórico de edições. |
+
+- **Visão do Diretor** (`viewDirector` em `public/app.js`, estilos em `public/diretor.css`; vem do protótipo aprovado no ramo `prototipo-diretor`):
+  - indicadores, delegação › região › alojamento em **árvore ou cartões**, entradas/saídas do mês e Δ €/pessoa (efeito das entradas/saídas vs. dos custos), histórico de 12 meses com gráficos, contratos e cauções, «Dados por confirmar» (neutro, sem alertas);
+  - histórico: pessoas pelas entradas e saídas registadas; custo com a **renda atual** (ainda não há histórico de rendas) e as despesas reais ou fixas de cada mês;
+  - ficha do alojamento com os separadores Funcionários, Custos e Dados, sem botões de alteração.
+- **Fases seguintes** (por construir): 2 — património (registado pelo gestor/coordenador na ficha); 3 — investimentos e carências de renda.
 
 - Login com email e palavra-passe, sem MFA. O primeiro gestor é `gerencia@fonsat.pt`.
 - **Só leitura garantida no servidor:** o Administrativo recebe 403 em qualquer pedido que não seja de leitura, exceto sair e mudar a sua palavra-passe, e também em `/api/audit`. Na página, os botões de alteração ficam escondidos (`W()` / `RO()` em `public/app.js`).

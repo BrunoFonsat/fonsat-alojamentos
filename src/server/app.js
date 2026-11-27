@@ -68,9 +68,11 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     return s;
   }
   const isGestor = (u) => u.role === 'gestor';
-  /** Vê todas as delegações: o gestor e o administrativo sem delegação atribuída. */
-  const seesAll = (u) => isGestor(u) || (u.role === 'administrativo' && !u.delegation);
-  const readOnly = (u) => u.role === 'administrativo';
+  const isDiretor = (u) => u.role === 'diretor';
+  /** Vê todas as delegações: o gestor, o diretor e o administrativo sem delegação atribuída. */
+  const seesAll = (u) => isGestor(u) || isDiretor(u) || (u.role === 'administrativo' && !u.delegation);
+  /** Só leitura: administrativo e diretor (o diretor só grava as suas definições). */
+  const readOnly = (u) => u.role === 'administrativo' || isDiretor(u);
   const canDel = (u, d) => isGestor(u) || u.delegation === d;
 
   // ---------- histórico ----------
@@ -101,7 +103,47 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const workers = g ? await db.all('SELECT * FROM workers ORDER BY name')
       : await db.all(`SELECT * FROM workers WHERE delegation=? OR delegation IS NULL OR id IN (SELECT worker_id FROM stays WHERE house_id IN ${inIds}) ORDER BY name`, [u.delegation]);
     const authCodeSet = !!(await authCodeHash(db));
-    return { me: { id: u.id, name: u.name, email: u.email, role: u.role, delegation: u.delegation }, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined };
+    const me = { id: u.id, name: u.name, email: u.email, role: u.role, delegation: u.delegation };
+    if (isDiretor(u)) {
+      // RGPD: o diretor só precisa de saber quem está alojado (nome, profissão, entrada, quarto) — sem telefones, empresa, motivos nem listas semanais
+      const used = new Set(stays.map((s) => s.worker_id));
+      return { me, delegations: DELEGATIONS, houses: houses.map(({ responsible_id, ...x }) => x), rooms, adjustments, checkins: [],
+        stays: stays.map(({ id, house_id, worker_id, start_date, end_date, room_id }) => ({ id, house_id, worker_id, start_date, end_date, room_id })),
+        workers: workers.filter((w) => used.has(w.id)).map(({ id, name, profession }) => ({ id, name, profession })),
+        dir: await dirSettings() };
+    }
+    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined };
+  }
+
+  // ---------- definições do Diretor: limite de custo por pessoa e ocupação mínima ----------
+  const DIR_KEYS = { cost_limit: 'dir_cost_limit', low_occ: 'dir_low_occ' };
+  const DIR_LOW_OCC_DEFAULT = 50; // % — decidido com a direção; ajustável nas Definições
+  async function dirSettings() {
+    const rows = await db.all("SELECT key, value FROM settings WHERE key IN ('dir_cost_limit','dir_low_occ')");
+    const get = (k) => { const r = rows.find((x) => x.key === k); return r ? Number(r.value) : null; };
+    const history = await db.all("SELECT at, user_name, summary FROM audit WHERE entity='settings' AND action='update' AND (summary LIKE 'Limite de custo%' OR summary LIKE 'Ocupação mínima%') ORDER BY id DESC LIMIT 20");
+    return { cost_limit: get(DIR_KEYS.cost_limit), low_occ: get(DIR_KEYS.low_occ) ?? DIR_LOW_OCC_DEFAULT, history };
+  }
+  /** Grava o limite (€ por pessoa, vazio = sem limite) e a ocupação mínima (%). Só o diretor. Fica no histórico. */
+  async function saveDirSettings(u, body) {
+    const toNum = (v) => (v === '' || v == null ? null : Number(String(v).replace(/\s|€|%/g, '').replace(',', '.')));
+    const limit = toNum(body?.cost_limit), low = toNum(body?.low_occ);
+    if (limit !== null && !(Number.isFinite(limit) && limit > 0 && limit <= 100000)) throw new HttpError(422, 'Limite de custo por pessoa: um valor em euros maior que zero (ou vazio para não usar limite).');
+    if (!(Number.isFinite(low) && low >= 1 && low <= 100)) throw new HttpError(422, 'Ocupação mínima: uma percentagem entre 1 e 100.');
+    const cur = await dirSettings();
+    const fmt = (v) => (v == null ? 'sem limite' : `${String(Math.round(v * 100) / 100).replace('.', ',')} €`);
+    await db.tx(async (t) => {
+      const put = (k, v) => (v == null ? t.run('DELETE FROM settings WHERE key=?', [k]) : t.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, String(v)]));
+      if (limit !== cur.cost_limit) {
+        await put(DIR_KEYS.cost_limit, limit);
+        await audit(t, u, { entity: 'settings', id: null, action: 'update', summary: `Limite de custo por pessoa: ${fmt(cur.cost_limit)} → ${fmt(limit)}` });
+      }
+      if (low !== cur.low_occ) {
+        await put(DIR_KEYS.low_occ, low);
+        await audit(t, u, { entity: 'settings', id: null, action: 'update', summary: `Ocupação mínima: ${cur.low_occ} % → ${low} %` });
+      }
+    });
+    return dirSettings();
   }
   async function houseInScope(t, u, id) {
     const h = await t.get('SELECT * FROM houses WHERE id=?', [Number(id)]);
@@ -689,7 +731,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
 
   // ---------- utilizadores (só o gestor) ----------
   const userAudit = (t, u, id, action, summary, before = null, after = null) => audit(t, u, { entity: 'user', id, action, summary, before, after });
-  const describe = (x) => `${ROLE_LABEL[x.role]}${x.role === 'gestor' ? '' : x.delegation ? ` · ${delLabel(x.delegation)}` : ' · todas as delegações'}`;
+  const describe = (x) => `${ROLE_LABEL[x.role]}${x.role === 'gestor' || x.role === 'diretor' ? '' : x.delegation ? ` · ${delLabel(x.delegation)}` : ' · todas as delegações'}`;
   /** Cria um utilizador com palavra-passe temporária (mostrada uma única vez ao gestor; obrigatório mudar no 1.º login). */
   async function createUser(u, body) {
     let v; try { v = checkUser(body); } catch (e) { throw new HttpError(422, e.message); }
@@ -880,9 +922,17 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     // palavra-passe temporária: até a mudar, só pode mudar a palavra-passe ou sair
     if (u.must_change && !['/api/auth/logout', '/api/auth/password'].includes(p)) throw new HttpError(403, 'Tem de escolher uma palavra-passe nova antes de continuar.', { mustChange: true });
     // administrativo: só leitura (também no servidor) — pode exportar Excel (GET) e mudar a sua palavra-passe; não vê o histórico de edições
+    // diretor: só leitura, exceto as suas definições (limite e ocupação mínima); não exporta Excel (tem telefones)
     if (readOnly(u)) {
-      if (m !== 'GET' && !['/api/auth/logout', '/api/auth/password'].includes(p)) throw new HttpError(403, 'O seu perfil (administrativo) só permite visualizar.');
-      if (p === '/api/audit') throw new HttpError(403, 'O seu perfil (administrativo) não tem acesso ao histórico de edições.');
+      const label = isDiretor(u) ? 'diretor' : 'administrativo';
+      const allowed = ['/api/auth/logout', '/api/auth/password', ...(isDiretor(u) ? ['/api/settings/diretor'] : [])];
+      if (m !== 'GET' && !allowed.includes(p)) throw new HttpError(403, `O seu perfil (${label}) só permite visualizar.`);
+      if (p === '/api/audit') throw new HttpError(403, `O seu perfil (${label}) não tem acesso ao histórico de edições.`);
+      if (isDiretor(u) && p.startsWith('/api/excel/')) throw new HttpError(403, 'O perfil diretor não exporta Excel.');
+    }
+    if (m === 'PUT' && p === '/api/settings/diretor') {
+      if (!isDiretor(u)) throw new HttpError(403, 'Só o diretor altera estas definições.');
+      return send(res, 200, await saveDirSettings(u, await readJson(req)));
     }
     if (m === 'POST' && p === '/api/auth/password') return send(res, 200, await changePassword(u, await readJson(req)));
     if (p === '/api/users' || p.startsWith('/api/users/')) {

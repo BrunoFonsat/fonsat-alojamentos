@@ -5,24 +5,25 @@ export const DELEGATIONS = [['asturias', 'Astúrias'], ['catalunha', 'Catalunha'
 const DEL_KEYS = DELEGATIONS.map(([k]) => k);
 /**
  * Perfis: gestor (tudo, todas as delegações) · coordenador (ver e alterar a sua delegação) ·
- * administrativo (SÓ VER: todas as delegações ou uma; pode exportar Excel e ver telefones; não vê o histórico de edições).
+ * administrativo (SÓ VER: todas as delegações ou uma; pode exportar Excel e ver telefones; não vê o histórico de edições) ·
+ * diretor (SÓ VER, todas as delegações: Visão do Diretor; dos funcionários só nome e profissão, sem telefones; só altera as suas definições).
  */
-export const ROLES = ['gestor', 'coordenador', 'administrativo'];
-export const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo' };
+export const ROLES = ['gestor', 'coordenador', 'administrativo', 'diretor'];
+export const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo', diretor: 'Diretor' };
 
 export const USERS_DDL = `CREATE TABLE users_mig(
   id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, pass_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('gestor','coordenador','administrativo')), delegation TEXT,
+  role TEXT NOT NULL CHECK(role IN ('gestor','coordenador','administrativo','diretor')), delegation TEXT,
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
   must_change INTEGER NOT NULL DEFAULT 0 CHECK(must_change IN (0,1)),
-  CHECK(role<>'coordenador' OR delegation IS NOT NULL), CHECK(role<>'gestor' OR delegation IS NULL));`;
+  CHECK(role<>'coordenador' OR delegation IS NOT NULL), CHECK(role NOT IN ('gestor','diretor') OR delegation IS NULL));`;
 export const DDL = `
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, pass_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('gestor','coordenador','administrativo')), delegation TEXT,
+  role TEXT NOT NULL CHECK(role IN ('gestor','coordenador','administrativo','diretor')), delegation TEXT,
   active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
   must_change INTEGER NOT NULL DEFAULT 0 CHECK(must_change IN (0,1)),
-  CHECK(role<>'coordenador' OR delegation IS NOT NULL), CHECK(role<>'gestor' OR delegation IS NULL));
+  CHECK(role<>'coordenador' OR delegation IS NOT NULL), CHECK(role NOT IN ('gestor','diretor') OR delegation IS NULL));
 CREATE TABLE IF NOT EXISTS sessions(
   id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS login_attempts(key TEXT NOT NULL, at INTEGER NOT NULL);

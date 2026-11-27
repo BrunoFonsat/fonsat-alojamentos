@@ -1,0 +1,74 @@
+/* Visão do Diretor — acrescenta ao styles.css (vem do protótipo aprovado) */
+:root{--c1:#008a7a;--c2:#3b6fd4}
+:root[data-theme=dark]{--c1:#1fb0a5;--c2:#6b8ff0}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--c1:#1fb0a5;--c2:#6b8ff0}}
+/* custo por pessoa: verde / vermelho / cinzento / vazio / sem limite */
+.chip.c-green{background:var(--ok-soft);color:var(--ok)}.chip.c-red{background:var(--bad-soft);color:var(--bad)}.chip.c-grey,.chip.c-empty{background:var(--grey-soft);color:var(--mut)}.chip.c-none{background:var(--grey-soft);color:var(--ink)}
+.dot.c-green{background:var(--ok)}.dot.c-red{background:var(--bad)}.dot.c-grey{background:var(--grey)}.dot.c-none{background:var(--mut)}.dot.c-empty{background:transparent;border:2px solid var(--grey)}
+.card.c-green::before{background:var(--ok)}.card.c-red::before{background:var(--bad)}
+.kpi.good .v{color:var(--ok)}.kpi.warnk .v{color:var(--warn)}
+.inc{font-size:11.5px;font-weight:600;color:var(--warn);margin-left:4px;white-space:nowrap}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:0 0 18px}
+.kgrid .kpi .v{font-size:24px}
+.kgrid.k6{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kgrid .kpi .s{line-height:1.4}
+.sect{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:26px 0 10px}
+.sect h2{margin:0;font-size:17px}
+.panel h2 .muted{font-weight:500;font-size:13px}
+.panel h3{font-size:14px;margin:4px 0 8px;color:var(--mut);font-weight:600}
+td .chip{font-size:12px}
+.tag2{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--grey-soft);color:var(--mut);font-weight:600;margin-left:6px}
+.hist{list-style:none;margin:6px 0 0;padding:0;font-size:12.5px;color:var(--mut)}
+.hist li{padding:2px 0}
+.need{font-size:12.5px;color:var(--mut)}
+/* gráfico */
+.chart{position:relative}
+.chart svg{width:100%;height:auto;display:block}
+.chart .gl{stroke:var(--line);stroke-width:1}
+.chart .ax{fill:var(--mut);font-size:11px;font-family:inherit}
+.chart .hit{fill:transparent;cursor:crosshair}
+.chart .hit:hover{fill:rgba(127,127,127,.08)}
+.chart .ref{stroke:var(--mut);stroke-width:1.5;stroke-dasharray:5 4}
+.chart .refl{fill:var(--mut);font-weight:600}
+.ctip{position:fixed;z-index:100;pointer-events:none;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-lg);padding:10px 12px;font-size:13px;min-width:190px}
+.ctip .r{display:flex;justify-content:space-between;gap:14px}.ctip .r span{color:var(--mut)}.ctip b{font-variant-numeric:tabular-nums}
+.ctip .t{font-weight:700;margin-bottom:4px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}
+.grid2 .panel{margin:0}
+@media (max-width:560px){.grid2{grid-template-columns:1fr}}
+.mvk{font-variant-numeric:tabular-nums}.mvk small{font-size:13px;font-weight:500;color:var(--mut)}
+.dlt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.dlt.up{color:var(--bad)}.dlt.down{color:var(--ok)}
+.mv{font-variant-numeric:tabular-nums;white-space:nowrap}
+/* árvore: cabe sem deslizar para o lado */
+.tree{overflow-x:visible;border:0;box-shadow:none;background:transparent}
+.tree table{table-layout:fixed;font-size:13.5px}
+.tree col.c-nm{width:34%}.tree col.c-occ{width:13%}.tree col.c-mv{width:10%}
+.tree th{font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;padding:8px 10px;border-bottom:1px solid var(--line);white-space:normal}
+.tree td{padding:9px 10px;overflow:hidden;text-overflow:ellipsis}
+.tree td.nm{white-space:nowrap}
+.nmt{display:inline-flex;flex-direction:column;vertical-align:middle;max-width:calc(100% - 26px);overflow:hidden}.nmt>*{overflow:hidden;text-overflow:ellipsis}.nmt small{font-size:12px;color:var(--mut);font-weight:400}
+.tw-i{width:16px;display:inline-flex;justify-content:center;vertical-align:middle;margin-right:8px}
+.car{display:inline-block;color:var(--ink);transition:transform .15s;font-size:15px;line-height:1}.car.o{transform:rotate(90deg)}
+.tree tr.lv0 td{background:var(--panel-2);font-weight:600}.tree tr.lv0 td .chip{font-weight:600}
+.tree tr.lv1 td.nm{padding-left:30px}.tree tr.lv2 td.nm{padding-left:52px}
+.tree tr.lv2 td{font-size:13px}
+.tree tr.tot td{border-top:2px solid var(--line);font-weight:700}
+.tree tr.link:hover td,.tree tr.lv2:hover td{background:var(--grey-soft);cursor:pointer}
+.occ{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end;width:100%}.occ .bar{width:56px;flex:none}.occ .bar span.lo{background:var(--warn)}
+.legend .occ{width:auto}
+/* cartões em camadas */
+.crumbs{display:flex;flex-wrap:wrap;gap:2px;align-items:center;font-size:14px;margin:0 0 14px}
+.dcard .go{font-size:12.5px;color:var(--acc);font-weight:600;white-space:nowrap}
+.dcard{cursor:pointer}
+.occrow{display:flex;align-items:center;gap:10px}.occrow .bar{flex:1}.occrow span:last-child{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+/* histórico */
+.hsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 16px}
+.hsum div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:var(--r-sm);background:var(--panel-2);border:1px solid var(--line)}
+.hsum span{font-size:12px;color:var(--mut)}.hsum b{font-size:17px;font-variant-numeric:tabular-nums}.hsum small{font-size:12px;color:var(--mut)}
+.facts.tight{gap:8px 18px}.facts.tight dd{text-align:right;font-variant-numeric:tabular-nums}
+/* dados por confirmar: neutro, sem cor de alerta */
+.pendp summary .chip{font-weight:600}
+ul.pend{list-style:none;margin:0;padding:0;font-size:13.5px}ul.pend li{display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(110px,.8fr) 2fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}ul.pend li:last-child{border-bottom:0}
+.pendline{margin:0 0 14px;padding:10px 14px;border-radius:var(--r-sm);background:var(--grey-soft);color:var(--mut);font-size:13.5px}.pendline b{color:var(--ink)}
+@media (max-width:900px){.tree col.c-mv,.tree .c-mv,.tree col.c-occ,.tree .c-occ{display:none}.tree col.c-nm{width:40%}}
+@media (max-width:560px){ul.pend li{grid-template-columns:1fr}.tree td,.tree th{padding:8px 6px}.tree tr.lv1 td.nm{padding-left:16px}.tree tr.lv2 td.nm{padding-left:26px}}

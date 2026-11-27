@@ -24,11 +24,11 @@ export function checkUser({ email, name, role, delegation }) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) throw new Error('Email inválido.');
   name = String(name ?? '').trim();
   if (!name || name.length > 120) throw new Error('Nome obrigatório (até 120 caracteres).');
-  if (!ROLES.includes(role)) throw new Error('Perfil: gestor, coordenador ou administrativo.');
+  if (!ROLES.includes(role)) throw new Error('Perfil: gestor, coordenador, administrativo ou diretor.');
   delegation = delegation || null;
   if (delegation && !DELEGATIONS.some(([k]) => k === delegation)) throw new Error('Delegação inválida.');
   if (role === 'coordenador' && !delegation) throw new Error('O coordenador precisa de uma delegação.');
-  if (role === 'gestor') delegation = null; // o gestor vê sempre todas
+  if (role === 'gestor' || role === 'diretor') delegation = null; // o gestor e o diretor veem sempre todas
   return { email, name, role, delegation };
 }
 /** Palavra-passe temporária legível (14 caracteres, sem letras confundíveis): ex. «Kx7m-p4Qr-9tWz». */

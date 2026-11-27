@@ -27,6 +27,7 @@ const users = [
   { email: 'coord.asturias@teste.local', name: 'Coordenador Astúrias (teste)', role: 'coordenador', delegation: 'asturias' },
   { email: 'coord.catalunha@teste.local', name: 'Coordenador Catalunha (teste)', role: 'coordenador', delegation: 'catalunha' },
   { email: 'coord.porto@teste.local', name: 'Coordenador Porto (teste)', role: 'coordenador', delegation: 'porto' },
+  { email: 'diretor@teste.local', name: 'Diretor (teste)', role: 'diretor' },
 ];
 for (const u of users) await upsertUser(db, { ...u, password: PW });
 // código de autorização SÓ de teste (numa BD real não há código até o gestor o definir em «Definições»)

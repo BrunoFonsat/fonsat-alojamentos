@@ -50,6 +50,18 @@ export async function openDb(target = process.env.ALOJ_DB_URL || process.env.ALO
       COMMIT;
       PRAGMA foreign_keys=ON;`);
   }
+  // migração: perfil «diretor» — recria a tabela users com o CHECK novo (mantém as palavras-passe temporárias por mudar)
+  const usersSql2 = (await db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"))?.sql ?? '';
+  if (!usersSql2.includes('diretor')) {
+    await client.executeMultiple(`PRAGMA foreign_keys=OFF;
+      BEGIN;
+      ${USERS_DDL}
+      INSERT INTO users_mig(id,email,name,pass_hash,role,delegation,active,created_at,must_change) SELECT id,email,name,pass_hash,role,delegation,active,created_at,must_change FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_mig RENAME TO users;
+      COMMIT;
+      PRAGMA foreign_keys=ON;`);
+  }
   // migração: funcionários sem delegação (pendentes) — a coluna era NOT NULL; SQLite obriga a recriar a tabela
   const wcols = await db.all('PRAGMA table_info(workers)');
   if (wcols.find((c) => c.name === 'delegation')?.notnull) {
