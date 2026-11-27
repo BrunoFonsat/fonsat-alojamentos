@@ -1947,7 +1947,7 @@ function historyPanel() {
 }
 function viewDirector() {
   const list = D.houses, A = agg(list), lim = LIMIT();
-  const act = list.filter((x) => x.active), beds = { total: act.reduce((s, x) => s + (x.capacity ?? 0), 0), unknown: act.filter((x) => x.capacity == null).length };
+  const act = list.filter((x) => x.active);
   const pend = list.filter((x) => x.active).map((x) => [x, pendingData(x)]).filter(([, p]) => p.length);
   const mode = mem.drill ?? 'arvore', allOpen = D.delegations.every(([k]) => DRILL.open.has(`d:${k}`));
   const contracts = list.filter((x) => x.active && x.contract_end && daysUntil(x.contract_end) <= 90).sort((a, b) => a.contract_end.localeCompare(b.contract_end));
@@ -1955,13 +1955,8 @@ function viewDirector() {
   return h('div',
     h('div', { class: 'head' }, h('div', h('h1', 'Visão do Diretor'), h('div', { class: 'sub' }, `Todas as delegações · ${monthLabel(thisMonth())} · `, lim != null ? `limite ${eur(lim, 0)} por pessoa` : h('a', { href: '#/definicoes' }, 'definir o limite por pessoa'))),
       h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/patrimonio' }, icon('box'), 'Património'), h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
-    h('div', { class: 'kgrid k6' },
-      kpi(h('span', icon('building'), 'Alojamentos'), num(A.n), A.empty ? `ativos · ${A.empty} vazio${A.empty === 1 ? '' : 's'} (${eur(A.emptyCost, 0)}/mês)` : 'ativos · nenhum vazio'),
-      kpi(h('span', icon('bed'), 'Vagas'), num(beds.total), beds.unknown ? `camas · ${beds.unknown} alojamento${beds.unknown === 1 ? '' : 's'} sem lotação` : 'camas nos alojamentos ativos'),
-      kpi(h('span', icon('users'), 'Pessoas alojadas'), num(A.people), [`${pct(A.cap ? (A.usedKnownCap / A.cap) * 100 : null)} de ocupação`, A.people > A.usedKnownCap ? `+${num(A.people - A.usedKnownCap)} sem lotação ou por confirmar` : null].filter(Boolean).join(' · ')),
-      kpi('Vagas disponíveis', num(A.free), A.over ? `camas por ocupar · ${num(A.over)} pessoa${A.over === 1 ? '' : 's'} acima da lotação noutros alojamentos` : 'camas por ocupar'),
-      kpi(h('span', icon('euro'), 'Custo mensal'), eur(A.cost, 0), `${A.n} alojamentos ativos`),
-      kpi('Custo por pessoa', eur(A.perPerson, 0), ppSub(A), A.perPerson == null || lim == null ? '' : A.perPerson > lim ? 'bad' : 'good')),
+    // cartões principais: os mesmos do painel geral (alojamentos, ocupação, camas livres, custo mensal, custo por pessoa)
+    kpiRow(totals(act), monthLabel(thisMonth()), list),
     h('section', { class: 'panel' },
       h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Delegações, regiões e alojamentos'),
         h('span', { class: 'inl' }, mode === 'arvore' ? h('button', { class: 'btn ghost sm', onclick: () => { DRILL.open.clear(); if (!allOpen) D.delegations.forEach(([k]) => DRILL.open.add(`d:${k}`)); render(); } }, allOpen ? 'Fechar tudo' : 'Abrir delegações') : null,
