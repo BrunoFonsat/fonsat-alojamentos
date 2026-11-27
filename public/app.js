@@ -1793,6 +1793,7 @@ function agg(list, m = thisMonth()) {
   return { n: F.length, cost: sum((s) => s.cost), people: sum((s) => s.used),
     cap: sum((s) => (s.used != null ? s.cap : null)), usedKnownCap: sum((s) => (s.cap != null ? s.used : null)),
     free: sum((s) => (s.cap != null && s.used != null ? Math.max(s.cap - s.used, 0) : null)),
+    over: sum((s) => (s.cap != null && s.used != null ? Math.max(s.used - s.cap, 0) : null)),
     perPerson: ppPeople ? ppCost / ppPeople : null, ppBase: withPP.length, ppOf: F.filter(([, s]) => s.used == null || s.used > 0).length,
     empty: empty.length, emptyCost: empty.reduce((a, [, s]) => a + (s.cost ?? 0), 0) };
 }
@@ -1945,7 +1946,8 @@ function historyPanel() {
     h('p', { class: 'help' }, 'Pessoas: as entradas e saídas registadas na aplicação (meses antes dos registos podem aparecer com menos pessoas). Custo: a renda atual de cada alojamento (o histórico de rendas ainda não é guardado) e as despesas do mês, reais quando lançadas. Δ €/pessoa: quanto o custo por pessoa mudou face ao mês anterior; passe o rato para ver que parte vem das entradas e saídas e que parte vem dos custos.'));
 }
 function viewDirector() {
-  const list = D.houses, A = agg(list), M = moves(list), lim = LIMIT();
+  const list = D.houses, A = agg(list), lim = LIMIT();
+  const act = list.filter((x) => x.active), beds = { total: act.reduce((s, x) => s + (x.capacity ?? 0), 0), unknown: act.filter((x) => x.capacity == null).length };
   const pend = list.filter((x) => x.active).map((x) => [x, pendingData(x)]).filter(([, p]) => p.length);
   const mode = mem.drill ?? 'arvore', allOpen = D.delegations.every(([k]) => DRILL.open.has(`d:${k}`));
   const contracts = list.filter((x) => x.active && x.contract_end && daysUntil(x.contract_end) <= 90).sort((a, b) => a.contract_end.localeCompare(b.contract_end));
@@ -1954,12 +1956,12 @@ function viewDirector() {
     h('div', { class: 'head' }, h('div', h('h1', 'Visão do Diretor'), h('div', { class: 'sub' }, `Todas as delegações · ${monthLabel(thisMonth())} · `, lim != null ? `limite ${eur(lim, 0)} por pessoa` : h('a', { href: '#/definicoes' }, 'definir o limite por pessoa'))),
       h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/patrimonio' }, icon('box'), 'Património'), h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
     h('div', { class: 'kgrid k6' },
-      kpi(h('span', icon('users'), 'Pessoas alojadas'), num(A.people), 'nos alojamentos ativos'),
-      kpi(h('span', icon('bed'), 'Camas livres'), num(A.free), `${pct(A.cap ? (A.usedKnownCap / A.cap) * 100 : null)} de ocupação`),
-      kpi('Alojamentos vazios', num(A.empty), A.empty ? `custam ${eur(A.emptyCost, 0)}/mês sem ninguém` : 'nenhum', A.empty ? 'warnk' : ''),
+      kpi(h('span', icon('building'), 'Alojamentos'), num(A.n), A.empty ? `ativos · ${A.empty} vazio${A.empty === 1 ? '' : 's'} (${eur(A.emptyCost, 0)}/mês)` : 'ativos · nenhum vazio'),
+      kpi(h('span', icon('bed'), 'Vagas'), num(beds.total), beds.unknown ? `camas · ${beds.unknown} alojamento${beds.unknown === 1 ? '' : 's'} sem lotação` : 'camas nos alojamentos ativos'),
+      kpi(h('span', icon('users'), 'Pessoas alojadas'), num(A.people), [`${pct(A.cap ? (A.usedKnownCap / A.cap) * 100 : null)} de ocupação`, A.people > A.usedKnownCap ? `+${num(A.people - A.usedKnownCap)} sem lotação ou por confirmar` : null].filter(Boolean).join(' · ')),
+      kpi('Vagas disponíveis', num(A.free), A.over ? `camas por ocupar · ${num(A.over)} pessoa${A.over === 1 ? '' : 's'} acima da lotação noutros alojamentos` : 'camas por ocupar'),
       kpi(h('span', icon('euro'), 'Custo mensal'), eur(A.cost, 0), `${A.n} alojamentos ativos`),
-      kpi('Custo por pessoa', eur(A.perPerson, 0), ppSub(A), A.perPerson == null || lim == null ? '' : A.perPerson > lim ? 'bad' : 'good'),
-      kpi('Este mês', h('span', { class: 'mvk' }, `+${M.inn}`, h('small', ' entradas '), `−${M.out}`, h('small', ' saídas')), M.d == null ? '—' : h('span', deltaEl(M), ' por pessoa vs. mês anterior'))),
+      kpi('Custo por pessoa', eur(A.perPerson, 0), ppSub(A), A.perPerson == null || lim == null ? '' : A.perPerson > lim ? 'bad' : 'good')),
     h('section', { class: 'panel' },
       h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Delegações, regiões e alojamentos'),
         h('span', { class: 'inl' }, mode === 'arvore' ? h('button', { class: 'btn ghost sm', onclick: () => { DRILL.open.clear(); if (!allOpen) D.delegations.forEach(([k]) => DRILL.open.add(`d:${k}`)); render(); } }, allOpen ? 'Fechar tudo' : 'Abrir delegações') : null,
