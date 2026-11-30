@@ -14,6 +14,8 @@ const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin', 'X-Frame-Options': 'DENY',
 };
 const TRUST_PROXY = process.env.ALOJ_TRUST_PROXY === 'true' || !!process.env.VERCEL;
+/** Minutos em que uma lista semanal aplicada ainda se pode desfazer (botão logo a seguir). */
+const UNDO_MIN = 15;
 export const clientIp = (req) => (TRUST_PROXY ? (req.headers['x-real-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) : '') || req.socket.remoteAddress;
 export class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const log = (level, msg, extra = {}) => console.log(JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra }));
@@ -682,6 +684,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       const ans = JSON.parse(c.answer || '{}');
       const nowIso = new Date().toISOString();
       const decision = { exits: [], exits_rejected: [], entries: [], entries_rejected: [] };
+      // o que é preciso para desfazer logo a seguir (ver undoCheckin)
+      const undo = { ended: [], stays: [], workers: [], wprev: [], resp: [] };
+      const dropResp = async (houseId, wid) => { if ((await dropResponsible(t, houseId, wid)).changes) undo.resp.push({ house_id: houseId, worker_id: wid }); };
       const nameOf = async (wid) => (await t.get('SELECT name FROM workers WHERE id=?', [wid]))?.name ?? `#${wid}`;
       if (body.archive) {
         for (const wid of ans.left ?? []) decision.exits_rejected.push(await nameOf(wid));
@@ -696,8 +701,10 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
           const s = (await currentStays(t, h.id)).find((x) => x.worker_id === wid);
           if (!accepted.has(wid) || !s) { decision.exits_rejected.push(await nameOf(wid)); continue; }
           const end = date < s.start_date ? s.start_date : date;
+          const prev = await t.get('SELECT end_date, exit_reason FROM stays WHERE id=?', [s.id]);
           await t.run('UPDATE stays SET end_date=?, exit_reason=? WHERE id=?', [end, 'Saída indicada pelo responsável (lista semanal)', s.id]);
-          await dropResponsible(t, h.id, wid);
+          undo.ended.push({ id: s.id, end_date: prev.end_date, exit_reason: prev.exit_reason, set: end });
+          await dropResp(h.id, wid);
           await audit(t, u, { entity: 'stay', id: s.id, house_id: h.id, delegation: h.delegation, action: 'update', summary: `Saída de «${s.name}» de «${h.name}» a ${end} — indicada pelo responsável (lista semanal)` });
           decision.exits.push(s.name);
         }
@@ -710,6 +717,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
             const wid = (await t.run('INSERT INTO workers(name,delegation) VALUES(?,?)', [name, h.delegation])).lastInsertRowid;
             await audit(t, u, { entity: 'worker', id: wid, delegation: h.delegation, action: 'create', summary: `Funcionário «${name}» criado a partir da lista semanal de «${h.name}»`, after: { name, delegation: h.delegation } });
             w = { id: wid, name, delegation: h.delegation, own_housing: 0 };
+            undo.workers.push(wid);
           } else w = await workerInScope(t, u, Number(e.worker_id));
           // já está noutro alojamento? só com transferência confirmada (sai de lá e entra aqui hoje)
           const today0 = new Date().toISOString().slice(0, 10);
@@ -723,26 +731,66 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
             entryDate = today0;
             const end = entryDate < elsewhere.start_date ? elsewhere.start_date : entryDate;
             await t.run('UPDATE stays SET end_date=?, exit_reason=? WHERE id=?', [end, `Transferência para «${h.name}» (lista semanal)`, elsewhere.id]);
-            await dropResponsible(t, elsewhere.house_id, w.id);
+            undo.ended.push({ id: elsewhere.id, end_date: elsewhere.end_date, exit_reason: elsewhere.exit_reason, set: end });
+            await dropResp(elsewhere.house_id, w.id);
             await audit(t, u, { entity: 'stay', id: elsewhere.id, house_id: elsewhere.house_id, delegation: elsewhere.hdel, action: 'update', summary: `Transferência de «${w.name}»: «${elsewhere.hname}» → «${h.name}» a ${end} — indicada pelo responsável de «${h.name}» (lista semanal)`, before: { end_date: null }, after: { end_date: end } });
             via = ` (transferido de «${elsewhere.hname}»)`;
           }
           await assertNoOverlap(t, w.id, entryDate, null);
+          if (!undo.workers.includes(w.id) && (w.delegation == null || w.own_housing)) undo.wprev.push({ id: w.id, delegation: w.delegation, own_housing: w.own_housing });
           if (w.delegation == null) await t.run('UPDATE workers SET delegation=? WHERE id=?', [h.delegation, w.id]);
           if (w.own_housing) await t.run('UPDATE workers SET own_housing=0 WHERE id=?', [w.id]);
           const sid = (await t.run('INSERT INTO stays(house_id,worker_id,start_date,entry_reason) VALUES(?,?,?,?)', [h.id, w.id, entryDate, via ? `Transferência${via.replace(' (transferido', '').replace(')', '')} (lista semanal)` : 'Indicado pelo responsável (lista semanal)'])).lastInsertRowid;
+          undo.stays.push(sid);
           await audit(t, u, { entity: 'stay', id: sid, house_id: h.id, delegation: h.delegation, action: 'create', summary: `Entrada de «${w.name}» em «${h.name}» a ${entryDate}${via} — indicada pelo responsável (lista semanal${w.name !== n.toUpperCase() ? `, escrito «${n}»` : ''})` });
           decision.entries.push(`${w.name}${w.name === n.toUpperCase() ? '' : ` (escrito «${n}»)`}${via}`);
         }
       }
       const changed = decision.exits.length + decision.entries.length;
       const status = body.archive || !changed ? 'arquivado' : 'aplicado';
-      await t.run('UPDATE checkins SET status=?, applied_at=?, applied_by=?, decision=? WHERE id=?', [status, nowIso, u.name, JSON.stringify(decision), c.id]);
+      await t.run('UPDATE checkins SET status=?, applied_at=?, applied_by=?, decision=? WHERE id=?', [status, nowIso, u.name, JSON.stringify({ ...decision, undo, by: u.id }), c.id]);
       const parts = [decision.exits.length ? `saídas aceites: ${decision.exits.join(', ')}` : null, decision.entries.length ? `entradas aceites: ${decision.entries.join(', ')}` : null,
         decision.exits_rejected.length ? `saídas recusadas: ${decision.exits_rejected.join(', ')}` : null, decision.entries_rejected.length ? `novos recusados: ${decision.entries_rejected.map((n) => `«${n}»`).join(', ')}` : null].filter(Boolean);
       await audit(t, u, { entity: 'checkin', id: c.id, house_id: h.id, delegation: h.delegation, action: 'update', summary: `Lista semanal de «${h.name}» ${body.archive ? 'recusada (arquivada sem alterações)' : 'decidida'}${parts.length ? ` — ${parts.join('; ')}` : ' — sem alterações'}`, after: decision });
-      return { exits: decision.exits.length, entries: decision.entries.length, rejected: decision.exits_rejected.length + decision.entries_rejected.length };
+      return { id: c.id, exits: decision.exits.length, entries: decision.entries.length, rejected: decision.exits_rejected.length + decision.entries_rejected.length, undoMinutes: UNDO_MIN };
     });
+  }
+  /**
+   * Desfazer uma lista aplicada, só logo a seguir (UNDO_MIN minutos) e por quem a aplicou (ou o gestor):
+   * apaga as entradas criadas, repõe as saídas e transferências, o responsável e os funcionários criados; a lista volta a «por decidir».
+   * Recusa se entretanto alguém mexeu nesses registos.
+   */
+  async function undoCheckin(u, cid) {
+    return db.tx(async (t) => {
+      const c = await t.get('SELECT * FROM checkins WHERE id=?', [Number(cid)]);
+      if (!c) throw new HttpError(404, 'Pedido inexistente.');
+      const h = await houseInScope(t, u, c.house_id);
+      if (!['aplicado', 'arquivado'].includes(c.status) || !c.decision) throw new HttpError(422, 'Esta lista não está aplicada.');
+      const dec = JSON.parse(c.decision), undo = dec.undo;
+      if (!undo) throw new HttpError(422, 'Esta lista foi aplicada antes de existir «Desfazer»; corrija os registos à mão.');
+      if (Date.now() - Date.parse(c.applied_at) > UNDO_MIN * 60000) throw new HttpError(422, `Só é possível desfazer nos ${UNDO_MIN} minutos seguintes. Corrija os registos à mão (ficha do alojamento).`);
+      if (dec.by !== u.id && !isGestor(u)) throw new HttpError(403, 'Só quem aplicou esta lista (ou o gestor) a pode desfazer.');
+      const changed = 'Entretanto houve outras alterações a estas pessoas; corrija os registos à mão.';
+      for (const sid of undo.stays) { const s = await t.get('SELECT end_date FROM stays WHERE id=?', [sid]); if (!s || s.end_date != null) throw new HttpError(409, changed); }
+      for (const e of undo.ended) { const s = await t.get('SELECT end_date FROM stays WHERE id=?', [e.id]); if (!s || s.end_date !== e.set) throw new HttpError(409, changed); }
+      const mine = undo.stays.map(Number).join(',') || 'NULL';
+      for (const wid of undo.workers) { const r = await t.get(`SELECT COUNT(*) n FROM stays WHERE worker_id=? AND id NOT IN (${mine})`, [wid]); if (Number(r.n)) throw new HttpError(409, changed); }
+      for (const sid of undo.stays) await t.run('DELETE FROM stays WHERE id=?', [sid]);
+      for (const e of undo.ended) await t.run('UPDATE stays SET end_date=?, exit_reason=? WHERE id=?', [e.end_date ?? null, e.exit_reason ?? null, e.id]);
+      for (const r of undo.resp) await t.run('UPDATE houses SET responsible_id=? WHERE id=? AND responsible_id IS NULL', [r.worker_id, r.house_id]);
+      for (const w of undo.wprev) await t.run('UPDATE workers SET delegation=?, own_housing=? WHERE id=?', [w.delegation ?? null, w.own_housing ?? 0, w.id]);
+      for (const wid of undo.workers) { await t.run('UPDATE houses SET responsible_id=NULL WHERE responsible_id=?', [wid]); await t.run('DELETE FROM workers WHERE id=?', [wid]); }
+      await t.run("UPDATE checkins SET status='respondido', applied_at=NULL, applied_by=NULL, decision=NULL WHERE id=?", [c.id]);
+      await audit(t, u, { entity: 'checkin', id: c.id, house_id: h.id, delegation: h.delegation, action: 'update', summary: `Lista semanal de «${h.name}»: decisão desfeita (volta a «por decidir») — ${undo.stays.length} entrada(s) e ${undo.ended.length} saída(s)/transferência(s) anuladas${undo.workers.length ? `, ${undo.workers.length} funcionário(s) criado(s) apagado(s)` : ''}`, before: dec });
+      return { ok: true };
+    });
+  }
+  /** Confirmações dos responsáveis (listas semanais respondidas), no âmbito do utilizador, para o Histórico. */
+  async function checkinHistory(u) {
+    const g = seesAll(u);
+    const rows = await db.all(`SELECT c.id, c.house_id, h.name house, h.delegation, c.sent_at, c.answered_at, c.answer, c.status, c.applied_at, c.applied_by, c.decision
+      FROM checkins c JOIN houses h ON h.id=c.house_id WHERE c.answered_at IS NOT NULL ${g ? '' : 'AND h.delegation=?'} ORDER BY c.answered_at DESC LIMIT 500`, g ? [] : [u.delegation]);
+    return rows.map(({ decision, ...r }) => { const d = decision ? JSON.parse(decision) : null; if (d) delete d.undo; return { ...r, decision: d }; });
   }
 
   // ---------- acertos de despesas ----------
@@ -1141,9 +1189,14 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (rp && m === 'PUT' && rp[2] === 'responsible') return send(res, 200, await setResponsible(u, rp[1], await readJson(req)));
     if (rp && m === 'POST' && rp[2] === 'checkin') { await readJson(req); return send(res, 200, await createCheckin(u, rp[1], `${(TRUST_PROXY && req.headers['x-forwarded-proto']) || (secureCookies ? 'https' : 'http')}://${req.headers.host}`)); }
     if (m === 'POST' && p === '/api/checkins/bulk') return send(res, 200, await createCheckins(u, await readJson(req), `${(TRUST_PROXY && req.headers['x-forwarded-proto']) || (secureCookies ? 'https' : 'http')}://${req.headers.host}`));
-    const ck = /^\/api\/checkins\/(\d+)\/(sent|apply)$/.exec(p);
+    const ck = /^\/api\/checkins\/(\d+)\/(sent|apply|undo)$/.exec(p);
     if (ck && m === 'POST' && ck[2] === 'sent') { await readJson(req); return send(res, 200, await markSent(u, ck[1])); }
     if (ck && m === 'POST' && ck[2] === 'apply') return send(res, 200, await applyCheckin(u, ck[1], await readJson(req)));
+    if (ck && m === 'POST' && ck[2] === 'undo') { await readJson(req); return send(res, 200, await undoCheckin(u, ck[1])); }
+    if (m === 'GET' && p === '/api/checkins/historico') {
+      if (isDiretor(u)) throw new HttpError(403, 'O perfil diretor não tem acesso a este histórico.');
+      return send(res, 200, await checkinHistory(u));
+    }
     if (m === 'PUT' && p === '/api/rooms') return send(res, 200, await saveRoom(u, await readJson(req)));
     if (m === 'POST' && p === '/api/rooms/bulk') return send(res, 200, await saveRoomsBulk(u, await readJson(req)));
     if (m === 'POST' && /^\/api\/rooms\/\d+\/delete$/.test(p)) { await deleteRoom(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }

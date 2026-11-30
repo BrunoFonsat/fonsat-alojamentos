@@ -732,7 +732,7 @@ test('responsável e lista semanal: link público só desse alojamento; resposta
     assert.equal(semDecisao.status, 422); assert.match(semDecisao.json.error, /Pessoa Desconhecida/);
     assert.equal((await a('GET', '/api/data')).json.stays.find((x) => x.id === e2.id).end_date, null); // nada mudou
     const ap = await a('POST', `/api/checkins/${c.id}/apply`, { exits: [e2.worker_id], entries: [{ name: 'carla nova', worker_id: novo }, { name: 'Pessoa Desconhecida', reject: true }] });
-    assert.equal(ap.status, 200); assert.deepEqual(ap.json, { exits: 1, entries: 1, rejected: 1 });
+    assert.equal(ap.status, 200); assert.deepEqual({ exits: ap.json.exits, entries: ap.json.entries, rejected: ap.json.rejected }, { exits: 1, entries: 1, rejected: 1 });
     const hist = (await a('GET', `/api/audit?house=${h}`)).json.find((x) => x.entity === 'checkin' && /decidida/.test(x.summary));
     assert.match(hist.summary, /saídas aceites: BRUNO SAI/); assert.match(hist.summary, /entradas aceites: CARLA NOVA/); assert.match(hist.summary, /novos recusados: «Pessoa Desconhecida»/);
     const dd = (await a('GET', '/api/data')).json;
@@ -791,7 +791,7 @@ test('lista semanal: pessoas novas criadas ou recusadas; recusar tudo fica no hi
     // «Toninho» e «jose mauricio» não existem: um criado, outro recusado
     let cid = await ask(['Toninho', 'jose mauricio']);
     const r = await a('POST', `/api/checkins/${cid}/apply`, { exits: [], entries: [{ name: 'Toninho', create: true }, { name: 'jose mauricio', reject: true }] });
-    assert.deepEqual(r.json, { exits: 0, entries: 1, rejected: 1 });
+    assert.deepEqual({ exits: r.json.exits, entries: r.json.entries, rejected: r.json.rejected }, { exits: 0, entries: 1, rejected: 1 });
     let d = (await a('GET', '/api/data')).json;
     const t = d.workers.find((w) => w.name === 'TONINHO');
     assert.ok(t); assert.equal(t.delegation, 'asturias');
@@ -865,5 +865,43 @@ test('lista semanal: associar a quem está noutro alojamento exige transferênci
     r = await a('POST', `/api/checkins/${cid}/apply`, { entries: [{ name: 'Pedro cat', worker_id: cat.worker_id, transfer: true }] });
     assert.ok([403, 404].includes(r.status));
     assert.equal((await g('GET', '/api/data')).json.stays.find((s) => s.id === cat.id).end_date, null);
+  } finally { server.close(); }
+});
+
+test('lista semanal: desfazer logo a seguir repõe transferência, saída, responsável e funcionário criado', async () => {
+  const { server, client, base } = await boot();
+  try {
+    const g = client(); await g.login('gestor@t.pt');
+    const a = client(); await a.login('ast@t.pt');
+    const hY = (await a('PUT', '/api/houses', { name: 'Y destino', capacity: 5 })).json.id;
+    const hX = (await a('PUT', '/api/houses', { name: 'X origem', capacity: 5 })).json.id;
+    const r1 = (await a('POST', '/api/stays/enter', { house_id: hY, worker_name: 'RESP Y', date: '2026-11-01', reason: 'x' })).json;
+    const sai = (await a('POST', '/api/stays/enter', { house_id: hY, worker_name: 'VAI SAIR', date: '2026-11-01', reason: 'x' })).json;
+    await a('PUT', `/api/houses/${hY}/responsible`, { worker_id: r1.worker_id });
+    const jose = (await a('POST', '/api/stays/enter', { house_id: hX, worker_name: 'JOSE TOALHA', date: '2026-11-01', reason: 'x' })).json;
+    await a('PUT', `/api/houses/${hX}/responsible`, { worker_id: jose.worker_id });
+    const token = (await a('POST', `/api/houses/${hY}/checkin`, {})).json.url.split('/').pop();
+    await fetch(`${base}/api/lista/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ present: [r1.worker_id], left: [sai.worker_id], new_names: ['Jose toalha', 'Toninho'] }) });
+    const before = (await a('GET', '/api/data')).json;
+    const cid = before.checkins.find((c) => c.status === 'respondido').id;
+    const ap = await a('POST', `/api/checkins/${cid}/apply`, { exits: [sai.worker_id], entries: [{ name: 'Jose toalha', worker_id: jose.worker_id, transfer: true }, { name: 'Toninho', create: true }] });
+    assert.equal(ap.status, 200); assert.equal(ap.json.id, cid); assert.equal(ap.json.undoMinutes, 15);
+    const un = await a('POST', `/api/checkins/${cid}/undo`, {});
+    assert.equal(un.status, 200, JSON.stringify(un.json));
+    const after = (await a('GET', '/api/data')).json;
+    assert.deepEqual(after.stays.map((s) => [s.id, s.end_date]).sort(), before.stays.map((s) => [s.id, s.end_date]).sort());
+    assert.ok(!after.workers.some((w) => w.name === 'TONINHO'));
+    assert.equal(after.houses.find((x) => x.id === hX).responsible_id, jose.worker_id);
+    const c = after.checkins.find((x) => x.id === cid);
+    assert.equal(c.status, 'respondido'); assert.equal(c.decision, null);
+    assert.equal((await a('POST', `/api/checkins/${cid}/undo`, {})).status, 422); // já não está aplicada
+    // aplicar de novo, mexer à mão numa das pessoas: já não desfaz
+    assert.equal((await a('POST', `/api/checkins/${cid}/apply`, { exits: [sai.worker_id], entries: [{ name: 'Jose toalha', worker_id: jose.worker_id, transfer: true }, { name: 'Toninho', reject: true }] })).status, 200);
+    const newStay = (await a('GET', '/api/data')).json.stays.find((s) => s.worker_id === jose.worker_id && s.house_id === hY);
+    assert.equal((await a('POST', '/api/stays/leave', { stay_id: newStay.id, date: new Date().toISOString().slice(0, 10), reason: 'engano' })).status, 200);
+    assert.equal((await a('POST', `/api/checkins/${cid}/undo`, {})).status, 409);
+    // histórico de confirmações
+    const hist = await g('GET', '/api/checkins/historico');
+    assert.equal(hist.status, 200); assert.equal(hist.json[0].house, 'Y destino'); assert.equal(hist.json[0].status, 'aplicado'); assert.ok(!('undo' in hist.json[0].decision));
   } finally { server.close(); }
 });

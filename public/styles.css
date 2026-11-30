@@ -318,3 +318,15 @@ details.menu[open]{z-index:40}
 .decide .opts input[type=radio]{width:auto;height:auto;flex:none;margin:0}
 .decide>.seg{align-self:flex-start}
 .xfer{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 10px;border-radius:8px;background:var(--warn-soft)}.xfer.ok{background:var(--acc-soft)}
+/* escolher funcionário (lista própria em vez de <datalist>) */
+.wpickbox{position:relative;display:inline-block;min-width:240px}.wpickbox input{width:100%}
+ul.wpick{position:absolute;z-index:30;left:0;top:calc(100% + 4px);min-width:100%;width:max-content;max-width:min(460px,90vw);max-height:300px;overflow:auto;margin:0;padding:4px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg)}
+ul.wpick li{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;padding:8px 10px;border-radius:8px;cursor:pointer}ul.wpick li:hover,ul.wpick li.on{background:var(--acc-soft)}ul.wpick li.none{cursor:default}
+ul.wpick .tag2{margin-left:auto;font-size:12px;padding:1px 8px;border-radius:999px;white-space:nowrap}ul.wpick .tag2.free{background:var(--ok-soft);color:var(--ok)}ul.wpick .tag2.at{background:var(--grey-soft);color:var(--mut)}
+/* confirmado por responsável */
+.cnote{font-style:italic;font-size:12.5px;margin-top:8px;padding-top:6px;border-top:1px dashed var(--line)}.cnote.wk{color:var(--ok)}.cnote.mo{color:var(--mut)}
+ul.floors .cnote{border:0;margin:0 0 0 auto;padding:0;font-size:11.5px}
+.alert.undo{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.alert.undo>span{flex:1}
+.wpickbox input.off{opacity:.55}
+.panel.review{position:relative;z-index:5}.panel.review:focus-within{z-index:20}
+@media (max-width:600px){.wpickbox{display:block;width:100%;min-width:0;margin-top:6px}ul.wpick{width:100%;max-width:100%}ul.wpick .tag2{margin-left:0;white-space:normal}}

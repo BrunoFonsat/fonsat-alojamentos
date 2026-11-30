@@ -245,6 +245,58 @@ async function act(fn, okText, box = null) {
   return true;
 }
 
+/** «Desfazer» logo a seguir a aplicar uma lista semanal (fica no topo enquanto o servidor o permitir). */
+let undoBar = null;
+function undoNode() {
+  if (!undoBar || Date.now() > undoBar.until || RO()) { undoBar = null; return null; }
+  const u = undoBar;
+  return h('div', { class: 'alert ok undo' }, h('span', `${u.text} `, h('span', { class: 'muted small' }, `Pode desfazer até às ${new Date(u.until).toTimeString().slice(0, 5)}.`)),
+    h('button', { class: 'btn sm', onclick: () => confirm(`Desfazer a lista de «${u.house}»? As entradas, saídas e transferências desta lista são anuladas e a lista volta a «por decidir».`)
+      && act(() => api('POST', `/api/checkins/${u.id}/undo`, {}), () => { undoBar = null; return 'Desfeito: a lista voltou a «por decidir».'; }) }, icon('back'), 'Desfazer'),
+    h('button', { class: 'btn sm ghost', 'aria-label': 'Fechar', onclick: () => { undoBar = null; render(); } }, '×'));
+}
+
+/** Escolher um funcionário numa lista (nome, profissão e onde está agora). Substitui o <datalist>, que no Chrome só mostrava «está em…». */
+function workerPicker({ list, where, value = '', placeholder = 'Procurar funcionário…', label, onpick }) {
+  const input = h('input', { type: 'text', value, placeholder, 'aria-label': label, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false' });
+  const menu = h('ul', { class: 'wpick', role: 'listbox', hidden: '' });
+  let items = [], sel = -1;
+  const show = () => {
+    const q = fold(input.value).trim(), toks = q.split(/\s+/).filter(Boolean);
+    items = list.filter((w) => toks.every((t) => fold(`${w.name} ${w.profession ?? ''}`).includes(t)))
+      .sort((a, b) => (!!where(a) - !!where(b)) || a.name.localeCompare(b.name, 'pt')).slice(0, 40);
+    sel = -1;
+    menu.replaceChildren(...(items.length ? items.map((w, i) => { const at = where(w);
+      return h('li', { role: 'option', onmousedown: (e) => { e.preventDefault(); pick(i); } },
+        h('b', w.name), w.profession ? h('span', { class: 'muted small' }, ` · ${w.profession}`) : null,
+        at ? h('span', { class: 'tag2 at' }, `está em ${at.h?.name ?? '?'}`) : h('span', { class: 'tag2 free' }, 'sem alojamento')); })
+      : [h('li', { class: 'muted small none' }, 'Nenhum funcionário com esse nome.')]));
+    menu.hidden = false; input.setAttribute('aria-expanded', 'true');
+  };
+  const hide = () => { menu.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  const pick = (i) => { const w = items[i]; if (!w) return; input.value = w.name; hide(); onpick(w); };
+  const mark = () => [...menu.children].forEach((li, i) => li.classList.toggle('on', i === sel));
+  input.addEventListener('focus', show);
+  input.addEventListener('input', () => { onpick(null); show(); });
+  input.addEventListener('blur', () => setTimeout(hide, 120));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (menu.hidden) show(); sel = Math.min(items.length - 1, sel + 1); mark(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); mark(); }
+    else if (e.key === 'Enter' && !menu.hidden && sel >= 0) { e.preventDefault(); pick(sel); }
+    else if (e.key === 'Escape') hide();
+  });
+  return { el: h('span', { class: 'wpickbox' }, input, menu), input };
+}
+
+/** Última confirmação do responsável (lista semanal respondida): verde esta semana, cinzento nos últimos 30 dias, nada se for mais antiga. */
+function confirmedNote(x) {
+  const last = (D.checkins ?? []).filter((c) => c.house_id === x.id && c.answered_at).map((c) => c.answered_at).sort().pop();
+  if (!last || !x.active) return null;
+  const day = last.slice(0, 10), week = day >= weekStart(), recent = Date.now() - Date.parse(last) <= 30 * 864e5;
+  if (!week && !recent) return null;
+  return h('div', { class: `cnote ${week ? 'wk' : 'mo'}`, title: week ? 'Confirmado esta semana' : 'Confirmado nos últimos 30 dias (não esta semana)' }, `confirmado por responsável · ${dateLabel(day)}`);
+}
+
 // ---------- componentes ----------
 const kpi = (label, value, sub, cls = '', extra = null) => h('div', { class: `kpi ${cls}` }, h('div', { class: 'l' }, label), h('div', { class: 'v' }, value), extra, sub ? h('div', { class: 's' }, sub) : null);
 const houseLink = (x) => h('a', { href: `#/casa/${x.id}` }, x.name);
@@ -774,7 +826,8 @@ function houseCard(x) {
   return h('a', { class: `card s-${st}`, href: `#/casa/${x.id}`, 'data-q': searchKey(x) },
     h('div', { class: 't' }, h('div', h('div', { class: 'name' }, x.name), h('div', { class: 'reg' }, [x.code, x.building ? `Ed. ${x.building}` : null, x.region || '—'].filter(Boolean).join(' · '))), alertChip(houseAlerts(x))),
     h('div', { class: 'big' }, `${s.used}${s.cap != null ? `/${s.cap}` : ''}`, h('small', 'camas'), x.active && s.cap == null ? h('small', { class: 'need warn-t', title: 'Lotação por preencher' }, ' lotação ?') : null), occBar(s.used, s.cap),
-    h('div', { class: 'row' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))));
+    h('div', { class: 'row' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))),
+    confirmedNote(x));
 }
 /** Itens da lista: uma casa, ou um edifício com os seus andares (2+ andares do mesmo edifício na lista). */
 function groupByBuilding(list) {
@@ -798,7 +851,7 @@ function buildingCard(it) {
     T.nUnknown ? h('div', { class: 'row' }, h('span', `${T.nUnknown} andar${T.nUnknown === 1 ? '' : 'es'} por confirmar`), h('b', `${T.usedUnknown} pessoas`)) : null,
     h('ul', { class: 'floors' }, xs.map((x) => { const fs = stats(x), fst = statusOf(x);
       return h('li', h('span', { class: `dot s-${fst}`, title: STATUS[fst] }), h('a', { href: `#/casa/${x.id}` }, x.name),
-        h('span', { class: 'muted small' }, `${fs.used}${fs.cap != null ? `/${fs.cap}` : ''}${fs.free != null && fs.free > 0 ? ` · ${fs.free} livre${fs.free === 1 ? '' : 's'}` : ''}`)); })),
+        h('span', { class: 'muted small' }, `${fs.used}${fs.cap != null ? `/${fs.cap}` : ''}${fs.free != null && fs.free > 0 ? ` · ${fs.free} livre${fs.free === 1 ? '' : 's'}` : ''}`), confirmedNote(x)); })),
     h('div', { class: 'row' }, h('span', 'Custo mensal'), h('b', `${eur(T.cost, 0)}${T.perPerson != null ? ` · ${eur(T.perPerson, 0)}/pessoa` : ''}`)));
 }
 function houseTable(list) {
@@ -1142,7 +1195,6 @@ function reviewCard(x, c, showHouse = false) {
   const occ = occupantsNow(x.id);
   // candidatos: todos os funcionários que não estão já neste alojamento (os que estão noutro pedem transferência)
   const freeW = D.workers.filter((w) => currentStay(w.id)?.house_id !== x.id).sort((a, b) => a.name.localeCompare(b.name));
-  const listId = `wl-${c.id}`;
   const where = (w) => { const st = currentStay(w.id); return st ? { st, h: house(st.house_id) } : null; };
   const applyBtn = h('button', { class: 'btn pri' }, 'Aplicar decisões');
   const state = { exits: new Map(), entries: new Map() }; // decisão por item
@@ -1169,13 +1221,15 @@ function reviewCard(x, c, showHouse = false) {
     const e = { kind: sugg.length === 1 ? 'assoc' : null, worker_id: sugg.length === 1 ? sugg[0].id : null, transfer: false, elsewhere: null };
     if (e.worker_id) e.elsewhere = where(worker(e.worker_id));
     state.entries.set(n, e);
-    const search = h('input', { list: listId, placeholder: 'Procurar funcionário…', value: sugg.length === 1 ? sugg[0].name : '', 'aria-label': `Funcionário para «${n}»`,
-      oninput: () => { const w = freeW.find((y) => y.name === search.value.trim()); e.worker_id = w?.id ?? null; e.kind = 'assoc'; e.elsewhere = w ? where(w) : null; e.transfer = false; sync(); } });
+    const picker = workerPicker({ list: freeW, where, value: sugg.length === 1 ? sugg[0].name : '', label: `Funcionário para «${n}»`,
+      onpick: (w) => { e.worker_id = w?.id ?? null; e.kind = 'assoc'; e.elsewhere = w ? where(w) : null; e.transfer = false; sync(); } });
+    const search = picker.input;
+    search.addEventListener('focus', () => { if (e.kind !== 'assoc') { e.kind = 'assoc'; sync(); } }); // clicar na caixa escolhe «Associar a»
     const radios = [['assoc', 'Associar a'], ['create', `Criar funcionário «${n.toUpperCase()}»`], ['reject', 'Recusar']].map(([kk, label]) =>
       h('label', { class: 'chk' }, h('input', { type: 'radio', name: `d-${c.id}-${n}`, checked: e.kind === kk, onchange: () => { e.kind = kk; sync(); } }), label));
     const hint = h('span', { class: 'small' });
     const sync = () => {
-      search.disabled = e.kind !== 'assoc';
+      search.classList.toggle('off', e.kind !== 'assoc');
       radios.forEach((r, i) => { r.querySelector('input').checked = e.kind === ['assoc', 'create', 'reject'][i]; });
       hint.replaceChildren(e.kind === 'assoc' ? (!e.worker_id ? h('span', { class: 'warn-t' }, 'escolha um funcionário da lista')
         : e.elsewhere ? h('div', { class: `xfer${e.transfer ? ' ok' : ''}` },
@@ -1189,7 +1243,7 @@ function reviewCard(x, c, showHouse = false) {
     };
     const row = h('div', { class: 'decide newp' },
       h('div', h('b', `«${n}»`), h('span', { class: 'muted small' }, ' · pessoa nova indicada pelo responsável'), sugg.length > 1 ? h('span', { class: 'muted small' }, ` · parecidos: ${sugg.map((w) => w.name).join(', ')}`) : null),
-      h('div', { class: 'opts' }, h('span', { class: 'inl' }, radios[0], search), radios[1], radios[2]), hint);
+      h('div', { class: 'opts' }, h('span', { class: 'inl' }, radios[0], picker.el), radios[1], radios[2]), hint);
     sync();
     return row;
   });
@@ -1200,7 +1254,11 @@ function reviewCard(x, c, showHouse = false) {
     // segunda confirmação para as transferências
     const xfers = [...state.entries.values()].filter((e) => e.kind === 'assoc' && e.transfer && e.elsewhere);
     if (xfers.length && !confirm(`Confirma ${xfers.length === 1 ? 'a transferência' : 'as transferências'}?\n\n${xfers.map((e) => `• ${worker(e.worker_id).name} será transferido de «${e.elsewhere.h?.name}» para «${x.name}» hoje (${dateLabel(today())}).`).join('\n')}`)) return;
-    act(() => api('POST', `/api/checkins/${c.id}/apply`, { exits, entries }), (r) => `Decidido: ${r.exits} saída(s), ${r.entries} entrada(s)${r.rejected ? `, ${r.rejected} recusado(s)` : ''}.`, box);
+    act(() => api('POST', `/api/checkins/${c.id}/apply`, { exits, entries }), (r) => {
+      const text = `Decidido em «${x.name}»: ${r.exits} saída(s), ${r.entries} entrada(s)${r.rejected ? `, ${r.rejected} recusado(s)` : ''}.`;
+      undoBar = { id: r.id ?? c.id, house: x.name, text, until: Date.now() + (r.undoMinutes ?? 15) * 60000 - 30000 };
+      return null; // a mensagem fica na barra com «Desfazer»
+    }, box);
   });
   const r = x.responsible_id ? worker(x.responsible_id) : null;
   return h('section', { class: 'panel review' },
@@ -1208,7 +1266,6 @@ function reviewCard(x, c, showHouse = false) {
     showHouse ? h('p', { class: 'muted small' }, `Informado por ${r?.name ?? 'responsável'} a ${dateLabel(c.answered_at.slice(0, 10))} às ${c.answered_at.slice(11, 16)} (UTC)`) : null,
     h('p', { class: 'help' }, `${(ans.present ?? []).length} confirmados${(ans.left ?? []).length ? `, ${ans.left.length} já não estão` : ''}${(ans.new_names ?? []).length ? `, ${ans.new_names.length} novos` : ''}.${ans.note ? ` Comentário: «${ans.note}»` : ''} O responsável só informa: nada muda até decidir aqui.`),
     exitRows.length || entryRows.length ? h('div', { class: 'reviewlist' }, exitRows, entryRows) : h('p', { class: 'muted' }, 'Sem alterações: a lista está igual.'),
-    h('datalist', { id: listId }, freeW.map((w) => { const at = where(w); return h('option', { value: w.name, label: at ? `está em ${at.h?.name ?? '?'}` : 'sem alojamento' }); })),
     box,
     h('div', { class: 'acts' },
       h('button', { class: 'btn', onclick: () => confirm('Recusar esta lista inteira? Nada muda e fica registado como recusado.') && act(() => api('POST', `/api/checkins/${c.id}/apply`, { archive: true }), 'Lista recusada (registada no histórico).', box) }, 'Recusar tudo'),
@@ -1525,9 +1582,35 @@ async function auditTable(params = {}) {
   } catch (e) { return alert('bad', e.message); }
 }
 function viewAudit() {
+  const tab = RO() ? 'confirmacoes' : mem.histTab === 'confirmacoes' ? 'confirmacoes' : 'edicoes';
   const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
-  mounts.push(async () => box.replaceChildren(await auditTable()));
-  return h('div', h('div', { class: 'head' }, h('div', h('h1', 'Histórico'), h('div', { class: 'sub' }, 'Todas as alterações: quem fez, quando e o que mudou (últimas 300).'))), box);
+  mounts.push(async () => { try { box.replaceChildren(tab === 'edicoes' ? await auditTable() : confirmTable(await api('GET', '/api/checkins/historico'))); } catch (e) { box.replaceChildren(alert('bad', e.message)); } });
+  return h('div', h('div', { class: 'head' }, h('div', h('h1', 'Histórico'), h('div', { class: 'sub' }, tab === 'edicoes' ? 'Todas as alterações: quem fez, quando e o que mudou (últimas 300).' : 'Listas semanais respondidas pelos responsáveis e o que foi decidido.'))),
+    RO() ? null : h('div', { class: 'tabs', role: 'tablist' }, [['edicoes', 'Edições'], ['confirmacoes', 'Confirmações']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.histTab = k; remember(); render(); } }, l))),
+    box);
+}
+const CONF_ST = { respondido: ['warn', 'Por decidir'], aplicado: ['s-ok', 'Aplicada'], arquivado: ['', 'Recusada / sem alterações'] };
+/** Tabela das confirmações dos responsáveis, com filtro por delegação e por estado. */
+function confirmTable(rows) {
+  const f = { del: mem.confDel ?? '', st: mem.confSt ?? '' };
+  const list = rows.filter((r) => (!f.del || r.delegation === f.del) && (!f.st || r.status === f.st));
+  const sel = (key, opts, label) => h('select', { 'aria-label': label, onchange: (e) => { mem[key] = e.target.value; remember(); render(); } }, opts.map(([v, l]) => h('option', { value: v, selected: (mem[key] ?? '') === v }, l)));
+  const dels = D.delegations.filter(([k]) => rows.some((r) => r.delegation === k));
+  const summary = (r) => {
+    const a = JSON.parse(r.answer || '{}'), d = r.decision;
+    const told = [`${(a.present ?? []).length} confirmados`, (a.left ?? []).length ? `${a.left.length} saíram` : null, (a.new_names ?? []).length ? `${a.new_names.length} novos` : null].filter(Boolean).join(', ');
+    const did = d ? [d.exits?.length ? `saídas: ${d.exits.join(', ')}` : null, d.entries?.length ? `entradas: ${d.entries.join(', ')}` : null,
+      d.exits_rejected?.length || d.entries_rejected?.length ? `recusados: ${[...(d.exits_rejected ?? []), ...(d.entries_rejected ?? [])].join(', ')}` : null].filter(Boolean).join(' · ') : '';
+    return h('span', h('span', told), a.note ? h('span', { class: 'muted' }, ` · «${a.note}»`) : null, did ? h('div', { class: 'small muted' }, did) : null);
+  };
+  return h('div',
+    h('div', { class: 'toolbar' }, dels.length > 1 ? sel('confDel', [['', 'Todas as delegações'], ...dels], 'Delegação') : null,
+      sel('confSt', [['', 'Todos os estados'], ...Object.entries(CONF_ST).map(([k, [, l]]) => [k, l])], 'Estado')),
+    list.length ? table(['Respondida', 'Alojamento', 'Estado', 'Decidido por', 'O que disse / o que mudou'], list.map((r) => {
+      const x = house(r.house_id), [cls, l] = CONF_ST[r.status] ?? ['', r.status];
+      return h('tr', td(`${dateLabel(r.answered_at.slice(0, 10))} ${r.answered_at.slice(11, 16)}`), h('td', x ? houseLink(x) : r.house, h('div', { class: 'small muted' }, delLabel(r.delegation))),
+        h('td', chip(cls, l)), td(r.applied_by ? `${r.applied_by}${r.applied_at ? ` · ${dateLabel(r.applied_at.slice(0, 10))}` : ''}` : '—'), h('td', { class: 'wrap' }, summary(r)));
+    })) : h('p', { class: 'muted' }, 'Sem confirmações com estes filtros.'));
 }
 
 // ---------- definições (gestor) ----------
@@ -2196,7 +2279,7 @@ function side(route) {
       h('div', { class: 'sec' }, seesAll() ? 'Delegações' : 'Delegação'),
       ...(seesAll() ? D.delegations.map(([k, l]) => link(`d/${k}`, l, 'building')) : [link(`d/${user.delegation}`, delLabel(user.delegation), 'building')]),
       h('div', { class: 'sec' }, 'Geral'),
-      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), RO() ? null : link('historico', 'Histórico', 'clock'),
+      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), isDir() ? null : link('historico', 'Histórico', 'clock'),
       RO() ? null : (() => { const n = pendingReviews().length; const a = link('correcoes', 'Correções', 'list'); if (n) a.append(h('span', { class: 'navbadge', title: `${n} por aplicar` }, String(n))); return a; })(),
       isGestor() ? link('utilizadores', 'Utilizadores', 'users') : null,
       isGestor() ? link('definicoes', 'Definições', 'gear') : null),
@@ -2232,8 +2315,8 @@ function render() {
   // animação de entrada só quando muda de página; mensagens de confirmação só animam a primeira vez
   const routeChanged = route !== lastRoute; lastRoute = route;
   node.classList?.toggle('enter', routeChanged);
-  const flashNode = flash && Date.now() - flash.at < 4000 ? alert(flash.kind, flash.text) : null;
-  if (flashNode && !flash.shown) { flashNode.classList.add('pop'); flash.shown = true; }
+  const flashNode = flash && Date.now() - flash.at < 4000 ? alert(flash.kind, flash.text) : undoNode();
+  if (flashNode && flash && !flash.shown) { flashNode.classList.add('pop'); flash.shown = true; }
   main.replaceChildren(flashNode, node,
     datalist('entry-reasons', ENTRY_REASONS), datalist('exit-reasons', EXIT_REASONS),
     datalist('regions', [...new Set(D.houses.map((x) => x.region).filter(Boolean))].sort()));
