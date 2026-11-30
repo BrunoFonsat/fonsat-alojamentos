@@ -181,6 +181,7 @@ function totals(list) {
   // a ocupação compara-se só com as casas que têm lotação: quem está em casas sem lotação conta à parte
   const usedKnown = sum((s) => (s.known ? s.used : 0)), usedUnknown = used - usedKnown;
   return { n: list.length, cap: sum((s) => (s.known ? s.cap : 0)), used, usedKnown, usedUnknown, nUnknown: st.filter((s) => !s.known).length,
+    noCap: sum((s) => (s.cap === null ? s.used : 0)), nNoCap: st.filter((s) => s.cap === null).length,
     free: sum((s) => (s.free === null ? null : Math.max(s.free, 0))), over: sum((s) => (s.free !== null && s.free < 0 ? -s.free : 0)), cost, perPerson: used ? cost / used : null };
 }
 /** Estado pela ocupação: ok (camas livres) · full (cheia) · over (acima da lotação) · empty (vazia) · off (inativa). */
@@ -710,13 +711,14 @@ function weeklyPanel(active) {
 function viewDashboard() {
   const active = D.houses.filter((x) => x.active);
   const T = totals(active);
-  const alerts = active.flatMap((x) => houseAlerts(x).map((a) => ({ ...a, x }))).sort((a, b) => (a.level === b.level ? 0 : a.level === 'bad' ? -1 : 1));
-  const cards = D.delegations.map(([k, l]) => {
+  const alerts = sortAlerts(active);
+  const cards =D.delegations.map(([k, l]) => {
     const list = active.filter((x) => x.delegation === k), t = totals(list);
     return h('a', { class: 'card del', href: `#/d/${k}` },
       h('div', { class: 't' }, h('div', h('div', { class: 'name' }, l), h('div', { class: 'reg' }, `${t.n} alojamento${t.n === 1 ? '' : 's'}`)), alertChip(list.flatMap(houseAlerts))),
       h('div', { class: 'big' }, `${num(t.usedKnown)}/${num(t.cap)}`, h('small', 'camas ocupadas')), occBar(t.usedKnown, t.cap),
-      t.nUnknown ? h('div', { class: 'row' }, h('span', `${t.nUnknown} por confirmar`), h('b', `${num(t.usedUnknown)} pessoa${t.usedUnknown === 1 ? '' : 's'}`)) : null,
+      noCapRow(t),
+      t.nUnknown > t.nNoCap ? h('div', { class: 'row' }, h('span', `${t.nUnknown - t.nNoCap} com ocupação por confirmar`), h('b', `${num(t.usedUnknown - t.noCap)} pessoa${t.usedUnknown - t.noCap === 1 ? '' : 's'}`)) : null,
       h('div', { class: 'row' }, h('span', 'Livres'), h('b', t.over ? `${num(t.free)} (+${t.over} a mais)` : num(t.free))),
       h('div', { class: 'row' }, h('span', 'Custo mensal'), h('b', eur(t.cost, 0))),
       h('div', { class: 'row' }, h('span', 'Por pessoa'), h('b', eur(t.perPerson, 0))));
@@ -728,9 +730,21 @@ function viewDashboard() {
     reviewAlert(),
     weeklyPanel(active),
     h('div', { class: 'grid' }, cards),
-    h('details', { class: 'panel fold' }, h('summary', h('span', 'Alertas ', alertChip(alerts) ?? chip('s-ok', 'nenhum'))),
-      alerts.length ? h('ul', { class: 'alerts' }, alerts.map((a) => h('li', h('span', { class: `dot ${a.level === 'bad' ? 's-over' : 's-full'}` }), houseLink(a.x), h('span', { class: 'muted' }, delLabel(a.x.delegation)), h('span', a.text)))) : h('p', { class: 'muted' }, 'Sem alertas.')));
+    alertsPanel(alerts, D.delegations));
 }
+/** Pessoas em alojamentos sem lotação registada (como na Visão do Diretor). */
+const noCapRow = (t) => (t.nNoCap ? h('div', { class: 'row warn-t', title: `${t.nNoCap} alojamento${t.nNoCap === 1 ? '' : 's'} sem lotação registada; quem lá está não entra nas camas ocupadas` },
+  h('span', 'Lotação por confirmar'), h('b', { style: 'white-space:nowrap' }, `+${num(t.noCap)} pessoa${t.noCap === 1 ? '' : 's'}`)) : null);
+const alertLi = (a) => h('li', h('span', { class: `dot ${a.level === 'bad' ? 's-over' : 's-full'}` }), houseLink(a.x), h('span', a.text));
+/** Painel de alertas, um bloco por delegação (cada bloco abre ao clicar). */
+function alertsPanel(alerts, dels) {
+  const groups = dels.map(([k, l]) => [l, alerts.filter((a) => a.x.delegation === k)]).filter(([, g]) => g.length);
+  return h('details', { class: 'panel fold' }, h('summary', h('span', 'Alertas ', alertChip(alerts) ?? chip('s-ok', 'nenhum'))),
+    !alerts.length ? h('p', { class: 'muted' }, 'Sem alertas.')
+      : groups.length === 1 ? h('ul', { class: 'alerts' }, groups[0][1].map(alertLi))
+        : groups.map(([l, g]) => h('details', { class: 'alertgrp' }, h('summary', h('b', l), ' ', alertChip(g)), h('ul', { class: 'alerts' }, g.map(alertLi)))));
+}
+const sortAlerts = (xs) => xs.flatMap((x) => houseAlerts(x).map((a) => ({ ...a, x }))).sort((a, b) => (a.level === b.level ? 0 : a.level === 'bad' ? -1 : 1));
 
 // ---------- delegação: casas em cards ou lista ----------
 const FILTERS = [['ativas', 'Ativos'], ['livres', 'Com camas livres'], ['cheias', 'Cheios'], ['excedidas', 'Acima da lotação'], ['vazias', 'Vazios'], ['porconfirmar', 'Por confirmar'], ['inativas', 'Inativos'], ['todas', 'Todos']];
@@ -743,7 +757,7 @@ function houseCard(x) {
   const s = stats(x), st = statusOf(x);
   return h('a', { class: `card s-${st}`, href: `#/casa/${x.id}`, 'data-q': searchKey(x) },
     h('div', { class: 't' }, h('div', h('div', { class: 'name' }, x.name), h('div', { class: 'reg' }, [x.code, x.building ? `Ed. ${x.building}` : null, x.region || '—'].filter(Boolean).join(' · '))), alertChip(houseAlerts(x))),
-    h('div', { class: 'big' }, `${s.used}${s.cap != null ? `/${s.cap}` : ''}`, h('small', 'camas')), occBar(s.used, s.cap),
+    h('div', { class: 'big' }, `${s.used}${s.cap != null ? `/${s.cap}` : ''}`, h('small', 'camas'), x.active && s.cap == null ? h('small', { class: 'need warn-t', title: 'Lotação por preencher' }, ' lotação ?') : null), occBar(s.used, s.cap),
     h('div', { class: 'row' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))));
 }
 /** Itens da lista: uma casa, ou um edifício com os seus andares (2+ andares do mesmo edifício na lista). */
@@ -822,6 +836,7 @@ function viewDelegation(del) {
         ]),
         W(h('button', { class: 'btn pri', onclick: () => openHouseForm(null, del) }, icon('plus'), 'Novo alojamento')))),
     kpiRow(T, monthLabel(thisMonth()), all),
+    alertsPanel(sortAlerts(all.filter((x) => x.active)), D.delegations.filter(([k]) => k === del)),
     h('div', { class: 'toolbar' },
       h('div', { class: 'grow' }, icon('search'), search),
       regions.length > 1 ? sel('region', [['', 'Todas as regiões'], ...regions.map((r) => [r, r])], 'Região') : null,
