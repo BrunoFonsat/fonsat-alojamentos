@@ -122,7 +122,13 @@ td.acts{text-align:right}td.acts .btn+.btn{margin-left:6px}
 .alert{display:flex;align-items:center;gap:8px;border-radius:var(--r-sm);padding:10px 14px;margin:10px 0;font-size:14px}
 .alert.warn{background:var(--warn-soft);color:var(--warn)}.alert.bad{background:var(--bad-soft);color:var(--bad)}.alert.ok{background:var(--ok-soft);color:var(--ok)}
 ul.alerts{list-style:none;padding:0;margin:0}ul.alerts li{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}ul.alerts li:last-child{border-bottom:0}
-details.alertgrp{border-top:1px solid var(--line)}details.alertgrp:first-of-type{border-top:0}details.alertgrp>summary{cursor:pointer;padding:10px 0;display:flex;gap:8px;align-items:center}details.alertgrp>ul.alerts{padding-left:14px}
+details.alertgrp{border-top:1px solid var(--line)}details.alertgrp>summary{cursor:pointer;padding:10px 0;display:flex;gap:8px;align-items:center;list-style:none}details.alertgrp>summary::-webkit-details-marker{display:none}
+details.alertgrp>summary .car{display:inline-block;width:12px;color:var(--mut);transition:transform .15s}details.alertgrp[open]>summary>.car{transform:rotate(90deg)}
+details.alertgrp>summary .nm{font-weight:600}details.alertgrp>summary:hover{color:var(--accent,inherit)}
+details.alertgrp.del>.kids{padding-left:20px}details.alertgrp.house>ul.alerts{padding-left:40px}
+.alerttree ul.alerts li{padding:7px 0;flex-wrap:nowrap;align-items:baseline}.alerttree ul.alerts li a{font-weight:500;min-width:0}.alerttree ul.alerts li .muted{white-space:nowrap}
+.alerttree ul.alerts li .dot{align-self:center}
+@media (max-width:600px){details.alertgrp.del>.kids{padding-left:10px}details.alertgrp.house>ul.alerts{padding-left:22px}.alerttree ul.alerts li .muted{display:none}}
 small.need.warn-t{color:var(--warn);font-weight:600}.card .row.warn-t>span,.card .row.warn-t>b{color:var(--warn)}
 details.fold>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;font-weight:600;gap:10px}
 details.fold>summary::-webkit-details-marker{display:none}details.fold>summary::after{content:"▾";color:var(--mut);transition:transform .15s}details.fold:not([open])>summary::after{transform:rotate(-90deg)}

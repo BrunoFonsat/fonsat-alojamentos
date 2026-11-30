@@ -205,24 +205,24 @@ const depositInfo = (x) => (x.deposit_amount == null ? 'sem caução' : `${eur(x
 function houseAlerts(x) {
   if (!x.active) return [];
   const s = stats(x), c = contractInfo(x), out = [];
-  if (s.free !== null && s.free < 0) out.push({ level: 'bad', text: `Acima da lotação: ${s.used} pessoas para ${s.cap} camas` });
-  if (c.level === 'bad') out.push({ level: 'bad', text: `Contrato ${c.text}` });
-  else if (c.level === 'warn') out.push({ level: 'warn', text: `Contrato ${c.text}` });
-  if (statusOf(x) === 'empty') out.push({ level: 'warn', text: 'Alojamento vazio' });
-  if (x.capacity == null) out.push({ level: 'warn', text: 'Lotação por preencher' });
+  if (s.free !== null && s.free < 0) out.push({ level: 'bad', text: `Acima da lotação: ${s.used} pessoas para ${s.cap} camas`, go: 'ocupantes' });
+  if (c.level === 'bad') out.push({ level: 'bad', text: `Contrato ${c.text}`, go: 'editar' });
+  else if (c.level === 'warn') out.push({ level: 'warn', text: `Contrato ${c.text}`, go: 'editar' });
+  if (statusOf(x) === 'empty') out.push({ level: 'warn', text: 'Alojamento vazio', go: 'ocupantes' });
+  if (x.capacity == null) out.push({ level: 'warn', text: 'Lotação por preencher', go: 'editar' });
   const occ = occupantsNow(x.id);
   if (occ.length) {
     const r = x.responsible_id ? worker(x.responsible_id) : null;
-    if (!r) out.push({ level: 'warn', text: 'Sem responsável' });
-    else if (!r.phone) out.push({ level: 'warn', text: 'Responsável sem telefone' });
+    if (!r) out.push({ level: 'warn', text: 'Sem responsável', go: 'ocupantes' });
+    else if (!r.phone) out.push({ level: 'warn', text: 'Responsável sem telefone', go: 'ocupantes' });
     const noPhone = occ.filter((st) => !worker(st.worker_id)?.phone).length;
-    if (noPhone) out.push({ level: 'warn', text: `${noPhone} ocupante${noPhone === 1 ? '' : 's'} sem telefone` });
+    if (noPhone) out.push({ level: 'warn', text: `${noPhone} ocupante${noPhone === 1 ? '' : 's'} sem telefone`, go: 'ocupantes' });
   }
   const missing = [x.rent == null ? 'renda' : null, !x.address ? 'morada' : null, /FALTA INFORMA/i.test(x.notes ?? '') ? 'ver notas' : null].filter(Boolean);
-  if (missing.length) out.push({ level: 'warn', text: `Falta informação: ${missing.join(', ')}` });
-  if (occUnknown(x)) out.push({ level: 'warn', text: 'Ocupação por registar (sem registos de ocupantes)' });
-  if (x.lat == null) out.push({ level: 'warn', text: 'Sem localização no mapa' });
-  else if (x.geo_review) out.push({ level: 'warn', text: 'Localização por confirmar' });
+  if (missing.length) out.push({ level: 'warn', text: `Falta informação: ${missing.join(', ')}`, go: 'editar' });
+  if (occUnknown(x)) out.push({ level: 'warn', text: 'Ocupação por registar (sem registos de ocupantes)', go: 'ocupantes' });
+  if (x.lat == null) out.push({ level: 'warn', text: 'Sem localização no mapa', go: 'mapa' });
+  else if (x.geo_review) out.push({ level: 'warn', text: 'Localização por confirmar', go: 'mapa' });
   return out;
 }
 
@@ -735,14 +735,30 @@ function viewDashboard() {
 /** Pessoas em alojamentos sem lotação registada (como na Visão do Diretor). */
 const noCapRow = (t) => (t.nNoCap ? h('div', { class: 'row warn-t', title: `${t.nNoCap} alojamento${t.nNoCap === 1 ? '' : 's'} sem lotação registada; quem lá está não entra nas camas ocupadas` },
   h('span', 'Lotação por confirmar'), h('b', { style: 'white-space:nowrap' }, `+${num(t.noCap)} pessoa${t.noCap === 1 ? '' : 's'}`)) : null);
-const alertLi = (a) => h('li', h('span', { class: `dot ${a.level === 'bad' ? 's-over' : 's-full'}` }), houseLink(a.x), h('span', a.text));
-/** Painel de alertas, um bloco por delegação (cada bloco abre ao clicar). */
+/** Ir de um alerta direto ao sítio onde se corrige: formulário de edição, ocupantes ou mapa da ficha. */
+let goAlert = null;
+const GO_HINT = { editar: 'editar', ocupantes: 'ver ocupantes', mapa: 'ver localização' };
+const alertLi = (a) => h('li', h('span', { class: `dot ${a.level === 'bad' ? 's-over' : 's-full'}` }),
+  h('a', { href: `#/casa/${a.x.id}`, onclick: () => { goAlert = { id: a.x.id, go: a.go }; if (a.go === 'editar') mem.tab = 'dados'; else if (a.go === 'ocupantes') mem.tab = 'ocupantes'; remember(); } }, a.text),
+  h('span', { class: 'muted small' }, `${GO_HINT[a.go] ?? 'abrir'} ›`));
+const ALERT_OPEN = new Set();
+/** Bloco que abre e fecha ao clicar e se lembra do estado quando a página se redesenha. */
+function foldBox(key, cls, summary, ...body) {
+  const d = h('details', { class: cls, open: ALERT_OPEN.has(key) || null }, h('summary', summary), ...body);
+  d.addEventListener('toggle', () => { if (d.open) ALERT_OPEN.add(key); else ALERT_OPEN.delete(key); });
+  return d;
+}
+/** Painel de alertas em árvore: delegação › alojamento › alertas. Cada grupo abre ao clicar; cada alerta leva ao sítio onde se corrige. */
 function alertsPanel(alerts, dels) {
-  const groups = dels.map(([k, l]) => [l, alerts.filter((a) => a.x.delegation === k)]).filter(([, g]) => g.length);
-  return h('details', { class: 'panel fold' }, h('summary', h('span', 'Alertas ', alertChip(alerts) ?? chip('s-ok', 'nenhum'))),
+  const byHouse = (list) => { const m = new Map(); for (const a of list) { if (!m.has(a.x.id)) m.set(a.x.id, []); m.get(a.x.id).push(a); }
+    const bad = (g) => g.filter((a) => a.level === 'bad').length;
+    return [...m.values()].sort((p, q) => bad(q) - bad(p) || p[0].x.name.localeCompare(q[0].x.name, 'pt', { numeric: true })); };
+  const houseNode = (g) => foldBox(`h:${g[0].x.id}`, 'alertgrp house', [h('span', { class: 'car' }, '▸'), h('span', { class: `dot ${g.some((a) => a.level === 'bad') ? 's-over' : 's-full'}` }), h('span', { class: 'nm' }, g[0].x.name), alertChip(g)], h('ul', { class: 'alerts' }, g.map(alertLi)));
+  const groups = dels.map(([k, l]) => [k, l, byHouse(alerts.filter((a) => a.x.delegation === k))]).filter(([, , g]) => g.length);
+  return foldBox('top', 'panel fold alerttree', h('span', 'Alertas ', alertChip(alerts) ?? chip('s-ok', 'nenhum')),
     !alerts.length ? h('p', { class: 'muted' }, 'Sem alertas.')
-      : groups.length === 1 ? h('ul', { class: 'alerts' }, groups[0][1].map(alertLi))
-        : groups.map(([l, g]) => h('details', { class: 'alertgrp' }, h('summary', h('b', l), ' ', alertChip(g)), h('ul', { class: 'alerts' }, g.map(alertLi)))));
+      : groups.length === 1 ? groups[0][2].map(houseNode)
+        : groups.map(([k, l, g]) => foldBox(`d:${k}`, 'alertgrp del', [h('span', { class: 'car' }, '▸'), h('b', l), h('span', { class: 'muted small' }, `${g.length} alojamento${g.length === 1 ? '' : 's'}`), alertChip(g.flat())], h('div', { class: 'kids' }, g.map(houseNode)))));
 }
 const sortAlerts = (xs) => xs.flatMap((x) => houseAlerts(x).map((a) => ({ ...a, x }))).sort((a, b) => (a.level === b.level ? 0 : a.level === 'bad' ? -1 : 1));
 
@@ -922,6 +938,14 @@ function viewHouse(id) {
   const s = stats(x), occ = occupantsNow(x.id), url = mapUrl(x);
   const tab = TABS.some(([k]) => k === mem.tab) ? mem.tab : 'ocupantes';
   const body = { ocupantes: tabOccupants, custos: tabCosts, dados: tabData, patrimonio: tabAssets, investimentos: tabInvest, carencias: tabGraces, historico: tabHistory }[tab](x, s, occ);
+  // vindo de um alerta: abre o formulário de edição ou desce até ao mapa / aos ocupantes
+  if (goAlert?.id === x.id) {
+    const g = goAlert.go; goAlert = null;
+    mounts.push(() => setTimeout(() => {
+      if (g === 'editar' && !RO()) { openHouseForm(x); return; }
+      document.querySelector(g === 'mapa' ? '.map.mini' : '.tabs')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60));
+  }
   return h('div',
     h('a', { href: `#/d/${x.delegation}`, class: 'back' }, icon('back'), delLabel(x.delegation)),
     h('div', { class: 'head' },
