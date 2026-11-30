@@ -52,7 +52,7 @@ export async function openDb(target = process.env.ALOJ_DB_URL || process.env.ALO
   }
   // migração: perfil «diretor» — recria a tabela users com o CHECK novo (mantém as palavras-passe temporárias por mudar)
   const usersSql2 = (await db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"))?.sql ?? '';
-  if (!usersSql2.includes('diretor')) {
+  if (!usersSql2.includes('master')) {
     await client.executeMultiple(`PRAGMA foreign_keys=OFF;
       BEGIN;
       ${USERS_DDL}

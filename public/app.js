@@ -65,17 +65,22 @@ function icon(name) {
 }
 
 // ---------- dados derivados ----------
-const isGestor = () => user?.role === 'gestor';
+/** Master: pode tudo o que o gestor pode e escolhe a visão («Ver como»: gestor, diretor ou administrativo). */
+const isMaster = () => user?.role === 'master';
+const VIEWS = [['gestor', 'Gestor'], ['diretor', 'Diretor'], ['administrativo', 'Admin']];
+/** Perfil com que a página se desenha: o do utilizador, ou a visão escolhida pelo master. */
+const role = () => (isMaster() ? (VIEWS.some(([k]) => k === mem.viewAs) ? mem.viewAs : 'gestor') : user?.role);
+const isGestor = () => role() === 'gestor';
 /** Diretor: Visão do Diretor, todas as delegações, só consulta (só grava as suas definições). */
-const isDir = () => user?.role === 'diretor';
+const isDir = () => role() === 'diretor';
 /** Administrativo e diretor: só leitura (o servidor também bloqueia). */
-const RO = () => user?.role === 'administrativo' || isDir();
+const RO = () => role() === 'administrativo' || isDir();
 /** Vê todas as delegações: gestor, diretor, ou administrativo sem delegação. */
 const seesAll = () => isGestor() || (RO() && !user.delegation);
 /** Controlo de alteração: escondido nos perfis só de leitura. */
 const W = (node) => (RO() ? null : node);
-const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo', diretor: 'Diretor' };
-const roleText = (u) => `${ROLE_LABEL[u.role] ?? u.role}${u.role === 'gestor' || u.role === 'diretor' ? '' : u.delegation ? ` · ${delLabel(u.delegation)}` : ' · todas as delegações'}`;
+const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo', diretor: 'Diretor', master: 'Master' };
+const roleText = (u) => `${ROLE_LABEL[u.role] ?? u.role}${['gestor', 'diretor', 'master'].includes(u.role) ? '' : u.delegation ? ` · ${delLabel(u.delegation)}` : ' · todas as delegações'}`;
 const house = (id) => D.houses.find((x) => x.id === id);
 const worker = (id) => D.workers.find((x) => x.id === id);
 const workerName = (id) => worker(id)?.name ?? '—';
@@ -674,7 +679,7 @@ function viewLogin() {
 }
 
 // ---------- painel (gestor) ----------
-function kpiRow(T, sub, all = null) {
+function kpiRow(T, sub, all = null, ppCls = 'main') {
   const inactive = all ? all.filter((x) => !x.active).length : 0;
   return h('div', { class: 'kpis' },
     kpi(h('span', icon('building'), ' Alojamentos'), num(T.n), [inactive ? `${inactive} inativo${inactive === 1 ? '' : 's'}` : 'ativos', T.nUnknown ? `${T.nUnknown} por confirmar` : null].filter(Boolean).join(' · ')),
@@ -683,7 +688,7 @@ function kpiRow(T, sub, all = null) {
       '', occBar(T.usedKnown, T.cap)),
     kpi('Camas livres', num(T.free), T.over ? `+${T.over} acima da lotação` : 'nos alojamentos com lotação conhecida', T.over ? 'bad' : ''),
     kpi('Custo mensal', eur(T.cost, 0), sub),
-    kpi('Custo por pessoa', eur(T.perPerson, 0), 'custo ÷ alojados hoje', 'main'));
+    kpi('Custo por pessoa', eur(T.perPerson, 0), 'custo ÷ alojados hoje', ppCls));
 }
 /** Pedidos de lista desta semana (alojamentos com ocupantes). */
 function weeklyPanel(active) {
@@ -1577,12 +1582,12 @@ function openOwnPassword() {
 function openUser(x, done) {
   const box = msgBox();
   const d = dialog(x ? `Editar «${x.name}»` : 'Novo utilizador', h('div'));
-  const role = h('select', { name: 'role', required: true, onchange: () => syncDel(false) }, Object.entries(ROLE_LABEL).map(([k, l]) => h('option', { value: k, selected: (x?.role ?? 'coordenador') === k }, l)));
+  const role = h('select', { name: 'role', required: true, onchange: () => syncDel(false) }, Object.entries(ROLE_LABEL).filter(([k]) => k !== 'master' || isMaster() || x?.role === 'master').map(([k, l]) => h('option', { value: k, selected: (x?.role ?? 'coordenador') === k }, l)));
   const del = h('select', { name: 'delegation' });
   const delHelp = h('span', { class: 'help' });
   const syncDel = (initial) => {
     // ao mudar de perfil: administrativo começa em «Todas»; coordenador mantém a escolhida (ou a primeira)
-    const r = role.value, all = r === 'gestor' || r === 'diretor', cur = initial ? (x?.delegation ?? '') : r === 'administrativo' ? '' : del.value;
+    const r = role.value, all = ['gestor', 'diretor', 'master'].includes(r), cur = initial ? (x?.delegation ?? '') : r === 'administrativo' ? '' : del.value;
     del.replaceChildren(...(r === 'administrativo' ? [h('option', { value: '' }, 'Todas as delegações')] : all ? [h('option', { value: '' }, `Todas (${ROLE_LABEL[r].toLowerCase()})`)] : []),
       ...(all ? [] : D.delegations.map(([k, l]) => h('option', { value: k, selected: cur === k }, l))));
     del.disabled = all;
@@ -1956,7 +1961,7 @@ function viewDirector() {
     h('div', { class: 'head' }, h('div', h('h1', 'Visão do Diretor'), h('div', { class: 'sub' }, `Todas as delegações · ${monthLabel(thisMonth())} · `, lim != null ? `limite ${eur(lim, 0)} por pessoa` : h('a', { href: '#/definicoes' }, 'definir o limite por pessoa'))),
       h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/patrimonio' }, icon('box'), 'Património'), h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
     // cartões principais: os mesmos do painel geral (alojamentos, ocupação, camas livres, custo mensal, custo por pessoa)
-    kpiRow(totals(act), monthLabel(thisMonth()), list),
+    (() => { const T = totals(act); return kpiRow(T, monthLabel(thisMonth()), list, T.perPerson == null || lim == null ? 'main' : T.perPerson > lim ? 'bad' : 'good'); })(),
     h('section', { class: 'panel' },
       h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Delegações, regiões e alojamentos'),
         h('span', { class: 'inl' }, mode === 'arvore' ? h('button', { class: 'btn ghost sm', onclick: () => { DRILL.open.clear(); if (!allOpen) D.delegations.forEach(([k]) => DRILL.open.add(`d:${k}`)); render(); } }, allOpen ? 'Fechar tudo' : 'Abrir delegações') : null,
@@ -2157,10 +2162,11 @@ function side(route) {
       isGestor() ? link('utilizadores', 'Utilizadores', 'users') : null,
       isGestor() ? link('definicoes', 'Definições', 'gear') : null),
     h('div', { class: 'foot' },
+      isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
       h('div', { class: 'theme' }, h('span', { class: 'lbl' }, 'Tema'), seg([['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'auto']], pref, (v) => window.setTheme(v), 'icons')),
       h('div', { class: 'me' },
         h('div', { class: 'avatar sm' }, initials(user.name)),
-        h('div', { class: 'who' }, h('b', user.name), h('span', roleText(user)), RO() ? h('span', { class: 'chip' }, 'Só leitura') : null),
+        h('div', { class: 'who' }, h('b', user.name), h('span', isMaster() ? `Master · a ver como ${ROLE_LABEL[role()]}` : roleText(user)), RO() ? h('span', { class: 'chip' }, 'Só leitura') : null),
         h('button', { class: 'btn ghost icon-btn', title: 'Mudar palavra-passe', 'aria-label': 'Mudar palavra-passe', onclick: () => openOwnPassword() }, icon('lock')),
         h('button', { class: 'btn ghost icon-btn', title: 'Sair', 'aria-label': 'Sair', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); user = null; session.csrf = null; location.hash = '#/'; render(); } }, icon('logout')))));
 }

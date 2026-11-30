@@ -85,3 +85,8 @@ tr.void td{color:var(--mut);text-decoration:line-through}
 tr.void td.acts,tr.void td.wrap .hist{text-decoration:none}
 /* conteúdo largo (separadores, tabelas) desliza dentro da sua caixa, nunca a página */
 #main{min-width:0}#main>div{min-width:0;max-width:100%}
+/* cartões do Diretor: alojamento vazio destacado a cinzento */
+.dcard.c-empty{background:var(--grey-soft);border-color:var(--grey)}
+.dcard.c-empty::before{background:var(--grey)}
+.dcard.c-empty .big{color:var(--mut)}
+.viewas .seg button{padding-left:8px;padding-right:8px}

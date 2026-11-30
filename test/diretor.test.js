@@ -113,3 +113,23 @@ test('diretor: o gestor cria, edita e não lhe dá delegação; migração de um
     assert.equal((await db.get('SELECT delegation FROM users WHERE id=?', [dir.id])).delegation, null);
   } finally { server.close(); }
 });
+
+test('master: tudo o que o gestor faz, mais as definições do Diretor; só um master cria ou tira o perfil master', async () => {
+  const { server, login, db } = await boot();
+  try {
+    await upsertUser(db, { email: 'm@t.pt', name: 'Master', password: PW, role: 'master', delegation: 'porto' });
+    const g = await login('g@t.pt'), m = await login('m@t.pt');
+    assert.equal((await db.get("SELECT delegation FROM users WHERE email='m@t.pt'")).delegation, null);
+    const data = (await m('GET', '/api/data')).json;
+    assert.equal(data.dir.low_occ, 50); assert.ok('authCodeSet' in data);
+    assert.equal((await m('PUT', '/api/houses', { name: 'Casa M', delegation: 'porto', capacity: 2, rent: 400 })).status, 200);
+    assert.equal((await m('PUT', '/api/settings/diretor', { cost_limit: 200, low_occ: 50 })).status, 200);
+    assert.equal((await m('GET', '/api/audit')).status, 200);
+    assert.equal((await g('POST', '/api/users', { name: 'Outro', email: 'o@t.pt', role: 'master' })).status, 403);
+    const r = await m('POST', '/api/users', { name: 'Outro', email: 'o@t.pt', role: 'master' });
+    assert.equal(r.status, 200);
+    const mid = (await db.get("SELECT id FROM users WHERE email='m@t.pt'")).id;
+    assert.equal((await g('PUT', `/api/users/${mid}`, { role: 'gestor' })).status, 403);
+    assert.equal((await m('PUT', `/api/users/${mid}`, { role: 'gestor' })).status, 422); // não muda o próprio perfil
+  } finally { server.close(); }
+});

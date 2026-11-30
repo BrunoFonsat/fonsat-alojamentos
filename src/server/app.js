@@ -67,7 +67,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     }
     return s;
   }
-  const isGestor = (u) => u.role === 'gestor';
+  /** Gestor ou master (o master pode tudo o que o gestor pode e ainda as definições do Diretor). */
+  const isGestor = (u) => u.role === 'gestor' || u.role === 'master';
+  const isMaster = (u) => u.role === 'master';
   const isDiretor = (u) => u.role === 'diretor';
   /** Vê todas as delegações: o gestor, o diretor e o administrativo sem delegação atribuída. */
   const seesAll = (u) => isGestor(u) || isDiretor(u) || (u.role === 'administrativo' && !u.delegation);
@@ -118,7 +120,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         workers: workers.filter((w) => used.has(w.id)).map(({ id, name, profession }) => ({ id, name, profession })),
         dir: await dirSettings(), ...extra };
     }
-    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined, ...extra };
+    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined, ...(isMaster(u) ? { dir: await dirSettings() } : {}), ...extra };
   }
   /** Histórico da renda, tirado do histórico de edições (criação e alterações do campo «Aluguer»). */
   async function rentHistory(inIds) {
@@ -895,10 +897,11 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
 
   // ---------- utilizadores (só o gestor) ----------
   const userAudit = (t, u, id, action, summary, before = null, after = null) => audit(t, u, { entity: 'user', id, action, summary, before, after });
-  const describe = (x) => `${ROLE_LABEL[x.role]}${x.role === 'gestor' || x.role === 'diretor' ? '' : x.delegation ? ` · ${delLabel(x.delegation)}` : ' · todas as delegações'}`;
+  const describe = (x) => `${ROLE_LABEL[x.role]}${['gestor', 'diretor', 'master'].includes(x.role) ? '' : x.delegation ? ` · ${delLabel(x.delegation)}` : ' · todas as delegações'}`;
   /** Cria um utilizador com palavra-passe temporária (mostrada uma única vez ao gestor; obrigatório mudar no 1.º login). */
   async function createUser(u, body) {
     let v; try { v = checkUser(body); } catch (e) { throw new HttpError(422, e.message); }
+    if (v.role === 'master' && !isMaster(u)) throw new HttpError(403, 'Só um master pode criar contas master.');
     const temp = tempPassword();
     return db.tx(async (t) => {
       if (await t.get('SELECT 1 FROM users WHERE email=?', [v.email])) throw new HttpError(422, `Já existe um utilizador com o email ${v.email}.`);
@@ -915,9 +918,10 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       if (!before) throw new HttpError(404, 'Utilizador inexistente.');
       let v; try { v = checkUser({ ...before, ...Object.fromEntries(Object.entries(body ?? {}).filter(([, val]) => val !== undefined)) }); } catch (e) { throw new HttpError(422, e.message); }
       const active = body.active === undefined ? before.active : (body.active ? 1 : 0);
-      if (id === u.id && (active !== 1 || v.role !== 'gestor')) throw new HttpError(422, 'Não pode desativar nem tirar o perfil de gestor à sua própria conta.');
-      if (before.role === 'gestor' && before.active && (v.role !== 'gestor' || !active)) {
-        const others = (await t.get("SELECT COUNT(*) n FROM users WHERE role='gestor' AND active=1 AND id<>?", [id])).n;
+      if (id === u.id && (active !== 1 || v.role !== before.role)) throw new HttpError(422, 'Não pode desativar nem mudar o perfil da sua própria conta.');
+      if ((v.role === 'master' || before.role === 'master') && v.role !== before.role && !isMaster(u)) throw new HttpError(403, 'Só um master pode dar ou tirar o perfil master.');
+      if (['gestor', 'master'].includes(before.role) && before.active && (!['gestor', 'master'].includes(v.role) || !active)) {
+        const others = (await t.get("SELECT COUNT(*) n FROM users WHERE role IN ('gestor','master') AND active=1 AND id<>?", [id])).n;
         if (!others) throw new HttpError(422, 'Tem de existir pelo menos um gestor ativo.');
       }
       if (v.email !== before.email && await t.get('SELECT 1 FROM users WHERE email=? AND id<>?', [v.email, id])) throw new HttpError(422, `Já existe um utilizador com o email ${v.email}.`);
@@ -1095,7 +1099,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       if (isDiretor(u) && p.startsWith('/api/excel/')) throw new HttpError(403, 'O perfil diretor não exporta Excel.');
     }
     if (m === 'PUT' && p === '/api/settings/diretor') {
-      if (!isDiretor(u)) throw new HttpError(403, 'Só o diretor altera estas definições.');
+      if (!isDiretor(u) && !isMaster(u)) throw new HttpError(403, 'Só o diretor altera estas definições.');
       return send(res, 200, await saveDirSettings(u, await readJson(req)));
     }
     if (m === 'POST' && p === '/api/auth/password') return send(res, 200, await changePassword(u, await readJson(req)));

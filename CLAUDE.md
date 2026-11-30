@@ -29,6 +29,9 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 | **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação. Alterar casas já criadas pede o código do gestor. |
 | **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Só ver.** Pode exportar Excel e ver telefones. **Não** vê o histórico de edições, não importa e não altera nada. |
 | **Diretor** (27/11/2026, fase 1) | Todas as delegações, na **Visão do Diretor** | **Só consulta.** Dos funcionários vê só nome, profissão, entrada e quarto: sem telefones, empresa, motivos nem listas semanais (o servidor nem os envia). Só altera as suas definições: **limite de custo por pessoa** (vazio = sem limite) e **ocupação mínima** (50 % por omissão), com histórico. Não exporta Excel nem vê o histórico de edições. |
+| **Master** (30/11/2026) | Tudo | Tudo o que o gestor faz, mais as definições do Diretor. No menu, **«Ver como: Gestor / Diretor / Admin»** desenha a página como esse perfil a vê (para conferir); alterar dados só na visão Gestor. Só um master cria contas master ou tira esse perfil; ninguém muda o perfil da própria conta. |
+
+- Visão do Diretor: os cartões principais são os do painel geral; o «Custo por pessoa» fica **verde até ao limite e vermelho acima** (sem limite definido, sem cor); nos cartões por camada o alojamento **vazio** fica destacado a cinzento.
 
 - **Visão do Diretor** (`viewDirector` em `public/app.js`, estilos em `public/diretor.css`; vem do protótipo aprovado no ramo `prototipo-diretor`):
   - indicadores, delegação › região › alojamento em **árvore ou cartões**, entradas/saídas do mês e Δ €/pessoa (efeito das entradas/saídas vs. dos custos), histórico de 12 meses com gráficos, contratos e cauções, «Dados por confirmar» (neutro, sem alertas);

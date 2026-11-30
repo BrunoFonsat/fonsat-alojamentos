@@ -227,7 +227,7 @@ const show = (c, v) => (v == null || v === '' ? '—' : c.kind === 'bool' ? (v ?
  */
 export function planHouses(sheet, ctx) {
   const { user, houses } = ctx;
-  const gestor = user.role === 'gestor';
+  const gestor = user.role === 'gestor' || user.role === 'master';
   const seenName = new Map(), seenCode = new Map();
   return sheet.rows.map((r) => {
     const p = { line: r.line, name: r.values.name ?? '', errors: [...r.errors], warnings: [...r.warnings], fills: {}, diffs: [] };
@@ -282,7 +282,7 @@ export function planHouses(sheet, ctx) {
  */
 export function planWorkers(sheet, ctx) {
   const { user, workers, visible } = ctx;
-  const gestor = user.role === 'gestor';
+  const gestor = user.role === 'gestor' || user.role === 'master';
   const seen = new Map();
   return sheet.rows.map((r) => {
     const p = { line: r.line, name: r.values.name ?? '', errors: [...r.errors], warnings: [...r.warnings], fills: {} };
