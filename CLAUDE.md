@@ -91,6 +91,7 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
   - Nos totais (painel, delegação, grupo do mapa), a ocupação compara-se **só com as casas com lotação e ocupação conhecidas**. Quem está em casas sem lotação definida (ex.: os hotéis) aparece à parte («+93 em 27 casas sem lotação»). Antes somava-se tudo e dava, por exemplo, 160/126 (127 %).
   - A lotação **pode ser excedida**. O sistema deixa, mas mostra um alerta.
 - **Dar entrada** só com um funcionário **que já existe**: a janela pesquisa por nome, profissão ou telefone entre os que estão sem casa (incluindo os pendentes). Para criar alguém usa-se «Funcionários → Novo funcionário». O servidor recusa entradas só com um nome, para evitar repetidos.
+- **Inativar funcionário** (30/11/2026): botão «Inativar» na ficha do funcionário (gestor; coordenador na sua delegação; sem código). Se estiver alojado, pede data e motivo e **dá a saída no mesmo passo** (deixa de ser responsável). Os inativos (`workers.active = 0`) saem da lista de Funcionários (filtro «Inativos»), das listas para dar entrada/associar e das contagens; guardam todo o histórico. «Reativar» volta a pô-los nas listas. O servidor recusa entradas e associações de inativos (422).
 - **Entrada e saída** têm sempre data e **motivo obrigatório**. O motivo é texto livre com sugestões: início de obra, fim de obra, transferência, férias, fim de contrato…
 - **Data de saída = dia em que sai** (como o check-out), a partir de 27/11/2026. Nesse dia a pessoa **já não conta** no alojamento e fica logo disponível para outro. Alojado no dia d ⇔ entrada ≤ d e (sem saída ou saída > d).
   - Antes, a data contava como «último dia lá»: dar saída hoje deixava a pessoa no alojamento até amanhã e bloqueada para outro. Corrigido no servidor, na página e nos scripts, com teste.
@@ -127,13 +128,16 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
   - **Correções** (menu, com o n.º por decidir; também na ficha do alojamento). O responsável **só informa**: nada muda até o gestor ou o coordenador decidir.
     - Cada **saída informada**: «Dar saída» ou «Recusar».
     - Cada **pessoa nova**, com decisão obrigatória:
-      - **associar** a um funcionário que já existe (sugestões e pesquisa entre todos os que não estão já neste alojamento). Se estiver **noutro alojamento**, aparece «X está no alojamento «Y». Deseja transferi-lo?» → «Sim, transferir» e, ao aplicar, uma confirmação final. A transferência é **hoje** (sai de Y e entra aqui no mesmo dia). Sem confirmação o servidor devolve 422 (`needTransfer`); se Y for de outra delegação, o coordenador recebe 403;
+      - **associar** a um funcionário que já existe (sugestões e uma **lista própria** com nome, profissão e «sem alojamento» / «está em X»; o `<datalist>` antigo no Chrome só mostrava «está em…»). Clicar na caixa escolhe logo «Associar a». Se estiver **noutro alojamento**, aparece «X está no alojamento «Y». Deseja transferi-lo?» → «Sim, transferir» e, ao aplicar, uma confirmação final. A transferência é **hoje** (sai de Y e entra aqui no mesmo dia). Sem confirmação o servidor devolve 422 (`needTransfer`); se Y for de outra delegação, o coordenador recebe 403;
       - **criar** um funcionário novo (fica pendente de completar);
       - **recusar**.
     - «Aplicar decisões» só fica ativo com tudo decidido, e o servidor recusa decisões incompletas (422).
     - «Recusar tudo» = nada muda.
     - Fica registado no pedido (`checkins.decision`) e no histórico o que foi **aceite** e o que foi **recusado** («Tratadas recentemente»).
     - Não pede código.
+    - **Desfazer logo a seguir** (30/11/2026): depois de aplicar aparece uma barra com «Desfazer» durante 15 minutos (`UNDO_MIN`). Repõe entradas, saídas, transferências, responsável e funcionários criados (guardado em `checkins.decision.undo`); a lista volta a «por decidir». Só quem aplicou ou o gestor; recusa (409) se entretanto alguém mexeu nesses registos.
+    - **Histórico → Confirmações**: tabela das listas respondidas (data, alojamento, estado, quem decidiu, o que disse e o que mudou), com filtro por delegação e estado (`GET /api/checkins/historico`). O administrativo vê só esta aba.
+    - **Nota nos cartões** «confirmado por responsável · data», em itálico: verde se respondeu esta semana, cinzento nos últimos 30 dias, nada se for mais antiga.
   - **Mensagem** (curta), por exemplo: «Boa tarde, Bruno. Clica no link e confirma quem está contigo no alojamento «X»: [link] — Se o link não abrir, guarda o meu contacto ou copia o link e cola no navegador.» (ou a versão em espanhol).
   - **Página do responsável:** depois de enviar, fica só o agradecimento («¡Gracias!» ou «Obrigado!»). Se reabrir o link antes da decisão, pode corrigir o que enviou.
   - **«Pedir a todos»** (no título de «Listas semanais» no painel, e em «Ações → Pedir listas aos responsáveis» em cada delegação):

@@ -97,7 +97,10 @@ const roomUsed = (roomId) => D.stays.filter((s) => s.room_id === roomId && isCur
 const occupantsNow = (houseId) => D.stays.filter((s) => s.house_id === houseId && isCurrent(s));
 /** Situação de alojamento: alojado (com estadia hoje) · próprio · pendente de rever (sem delegação nem alojamento) · sem alojamento. */
 const housingOf = (w) => (currentStay(w.id) ? 'alojado' : w.own_housing ? 'proprio' : w.delegation == null ? 'rever' : 'sem');
-const toReview = () => D.workers.filter((w) => housingOf(w) === 'rever');
+/** Funcionário ativo (os inativos deixaram a empresa: guardam o histórico mas saem das listas). */
+const isActiveW = (w) => w.active !== 0;
+const activeWorkers = () => D.workers.filter(isActiveW);
+const toReview = () => activeWorkers().filter((w) => housingOf(w) === 'rever');
 function reviewAlert() {
   const n = toReview().length;
   return n ? h('div', { class: 'alert warn' }, `${n} funcionário${n === 1 ? '' : 's'} por rever: sem delegação e sem alojamento (nem próprio). `,
@@ -521,7 +524,7 @@ const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 /** Dar entrada: escolhe-se um funcionário que JÁ EXISTE e está sem casa (pesquisa por nome, profissão ou telefone). Criar faz-se em «Novo funcionário». */
 function openEnter(x) {
   const s = stats(x);
-  const free = D.workers.filter((w) => !currentStay(w.id))
+  const free = activeWorkers().filter((w) => !currentStay(w.id))
     .sort((a, b) => (a.delegation !== x.delegation) - (b.delegation !== x.delegation) || a.name.localeCompare(b.name));
   const box = msgBox();
   const d = dialog(`Dar entrada em «${x.name}»`, h('div'));
@@ -691,6 +694,23 @@ function openStayEdit(st) {
       h('button', { class: 'btn pri', type: 'submit' }, 'Guardar')));
   d.querySelector('.db').replaceChildren(f);
 }
+/** Inativar um funcionário (deixou a empresa). Se ainda estiver alojado, dá a saída no mesmo passo. */
+function openDeactivate(w) {
+  const st = currentStay(w.id), x = st && house(st.house_id), box = msgBox();
+  const d = dialog(`Inativar «${w.name}»`, h('div'));
+  const f = h('form', { class: 'form', onsubmit: async (e) => {
+    e.preventDefault();
+    const b = Object.fromEntries(new FormData(f));
+    if (await act(() => api('POST', `/api/workers/${w.id}/active`, { active: 0, ...b }), `«${w.name}» inativado${x ? ` (saída de «${x.name}»)` : ''}.`, box)) d.close();
+  } },
+    h('p', { class: 'help full' }, x ? [`Está em «${x.name}» desde ${dateLabel(st.start_date)}. `, h('b', 'Vai sair do alojamento e ficar inativo.')] : 'Não está alojado.', ' Fica inativo: sai das listas para dar entrada e das contagens, mas mantém todo o histórico. Pode ser reativado.'),
+    x && x.responsible_id === w.id ? h('p', { class: 'help full warn-t' }, `É o responsável de «${x.name}»: deixa de o ser.`) : null,
+    x ? field('Data de saída', h('input', { name: 'date', type: 'date', value: today(), min: st.start_date, required: true })) : null,
+    x ? field('Motivo', h('input', { name: 'reason', list: 'exit-reasons', maxlength: 120, required: true, placeholder: 'ex.: Fim de contrato' })) : null,
+    box, h('div', { class: 'acts' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Cancelar'),
+      h('button', { class: 'btn pri', type: 'submit' }, x ? 'Dar saída e inativar' : 'Inativar')));
+  d.querySelector('.db').replaceChildren(f);
+}
 function openWorker(w) {
   const box = msgBox();
   const d = dialog(w ? w.name : 'Novo funcionário', h('div'));
@@ -705,7 +725,10 @@ function openWorker(w) {
     isGestor() ? field('Delegação', h('select', { name: 'delegation' }, h('option', { value: '', selected: w ? w.delegation == null : false }, '— Pendente (sem delegação) —'), D.delegations.map(([k, l]) => h('option', { value: k, selected: (w?.delegation ?? '') === k }, l))), 'Pendente: ainda sem alojamento. Ao dar entrada num alojamento, fica com a delegação do alojamento.') : null,
     h('p', { class: 'help full' }, 'Guarde só o necessário (RGPD): nome e, se útil, telefone e obra.'),
     box, h('div', { class: 'acts' },
-      w && !D.stays.some((s) => s.worker_id === w.id) ? h('button', { class: 'btn dng', type: 'button', onclick: async () => { if (confirm(`Apagar «${w.name}»? (ainda não tem registos de alojamento)`) && await act(() => api('DELETE', `/api/workers/${w.id}`), 'Funcionário apagado.', box)) d.close(); } }, 'Apagar') : h('span'),
+      h('span', { class: 'inl' },
+        w && !D.stays.some((s) => s.worker_id === w.id) ? h('button', { class: 'btn dng', type: 'button', onclick: async () => { if (confirm(`Apagar «${w.name}»? (ainda não tem registos de alojamento)`) && await act(() => api('DELETE', `/api/workers/${w.id}`), 'Funcionário apagado.', box)) d.close(); } }, 'Apagar') : null,
+        w && isActiveW(w) ? h('button', { class: 'btn', type: 'button', onclick: () => { d.close(); openDeactivate(w); } }, 'Inativar') : null,
+        w && !isActiveW(w) ? h('button', { class: 'btn', type: 'button', onclick: async () => { if (await act(() => api('POST', `/api/workers/${w.id}/active`, { active: 1 }), `«${w.name}» reativado.`, box)) d.close(); } }, 'Reativar') : null),
       h('button', { class: 'btn pri', type: 'submit' }, w ? 'Guardar' : 'Adicionar')));
   d.querySelector('.db').replaceChildren(f);
 }
@@ -1194,7 +1217,7 @@ function reviewCard(x, c, showHouse = false) {
   const box = msgBox();
   const occ = occupantsNow(x.id);
   // candidatos: todos os funcionários que não estão já neste alojamento (os que estão noutro pedem transferência)
-  const freeW = D.workers.filter((w) => currentStay(w.id)?.house_id !== x.id).sort((a, b) => a.name.localeCompare(b.name));
+  const freeW = activeWorkers().filter((w) => currentStay(w.id)?.house_id !== x.id).sort((a, b) => a.name.localeCompare(b.name));
   const where = (w) => { const st = currentStay(w.id); return st ? { st, h: house(st.house_id) } : null; };
   const applyBtn = h('button', { class: 'btn pri' }, 'Aplicar decisões');
   const state = { exits: new Map(), entries: new Map() }; // decisão por item
@@ -1466,12 +1489,15 @@ function viewWorkers() {
   if (mem.wdel && !dels.includes(mem.wdel)) mem.wdel = '';
   const HF = { sem: (w) => ['sem', 'rever'].includes(housingOf(w)), rever: (w) => housingOf(w) === 'rever', proprio: (w) => housingOf(w) === 'proprio' };
   if (mem.wfree === true) mem.wfree = 'sem';
-  const list = D.workers.filter((w) => (!mem.wfree || HF[mem.wfree]?.(w) !== false)
+  const inact = D.workers.filter((w) => !isActiveW(w)).length;
+  if (mem.wfree === 'inativos' && !inact) mem.wfree = '';
+  const base = mem.wfree === 'inativos' ? D.workers.filter((w) => !isActiveW(w)) : activeWorkers();
+  const list = base.filter((w) => (!mem.wfree || mem.wfree === 'inativos' || HF[mem.wfree]?.(w) !== false)
     && (!mem.wdel || (mem.wdel === 'pendente' ? w.delegation == null : w.delegation === mem.wdel))
     && (!mem.wprof || w.profession === mem.wprof));
   const tbody = list.map((w) => { const st = currentStay(w.id), x = st && house(st.house_id);
     return h('tr', { class: 'link', 'data-q': `${w.name} ${w.company} ${w.profession} ${w.phone}`.toLowerCase(), onclick: (e) => { if (e.target.closest('a') || RO()) return; openWorker(w); } },
-      h('td', h('div', { class: 'person', style: 'padding:0;border:0' }, h('div', { class: 'avatar' }, initials(w.name)), h('b', w.name))),
+      h('td', h('div', { class: 'person', style: 'padding:0;border:0' }, h('div', { class: 'avatar' }, initials(w.name)), h('b', w.name), isActiveW(w) ? null : h('span', { class: 'chip' }, 'Inativo'))),
       td(w.profession || '—'), h('td', telLink(w.phone) ?? '—'),
       h('td', w.delegation == null ? h('span', { class: 'chip warn' }, 'Pendente') : delLabel(w.delegation)),
       h('td', x ? houseLink(x) : w.own_housing ? h('span', { class: 'chip s-ok' }, 'Alojamento próprio') : w.delegation == null ? h('span', { class: 'chip warn' }, 'Por rever') : h('span', { class: 'chip' }, 'sem alojamento')), td(st ? dateLabel(st.start_date) : '—')); });
@@ -1481,19 +1507,19 @@ function viewWorkers() {
   const applySearch = () => {
     const q = (mem.wq ?? '').trim().toLowerCase(); let n = 0;
     content.querySelectorAll('[data-q]').forEach((el) => { el.hidden = !!q && !el.dataset.q.includes(q); if (!el.hidden) n++; });
-    count.textContent = mem.wfree === 'resp' ? `${n} alojamento${n === 1 ? '' : 's'}` : `${n} de ${D.workers.length}`;
+    count.textContent = mem.wfree === 'resp' ? `${n} alojamento${n === 1 ? '' : 's'}` : `${n} de ${base.length}`;
   };
   mounts.push(applySearch);
   const sel = (key, opts, label) => h('select', { 'aria-label': label, onchange: (e) => { mem[key] = e.target.value; remember(); render(); } }, opts.map(([v, l]) => h('option', { value: v, selected: (mem[key] ?? '') === v }, l)));
-  const pend = D.workers.filter((w) => w.delegation == null).length;
+  const pend = activeWorkers().filter((w) => w.delegation == null).length, A = activeWorkers();
   return h('div',
-    h('div', { class: 'head' }, h('div', h('h1', 'Funcionários'), h('div', { class: 'sub' }, `${D.workers.length} registados · ${D.workers.filter((w) => housingOf(w) === 'alojado').length} alojados · ${D.workers.filter((w) => housingOf(w) === 'proprio').length} com alojamento próprio · ${D.workers.filter((w) => ['sem', 'rever'].includes(housingOf(w))).length} sem alojamento${pend ? ` · ${pend} pendentes` : ''}`)),
+    h('div', { class: 'head' }, h('div', h('h1', 'Funcionários'), h('div', { class: 'sub' }, `${A.length} ativos · ${A.filter((w) => housingOf(w) === 'alojado').length} alojados · ${A.filter((w) => housingOf(w) === 'proprio').length} com alojamento próprio · ${A.filter((w) => ['sem', 'rever'].includes(housingOf(w))).length} sem alojamento${pend ? ` · ${pend} pendentes` : ''}${inact ? ` · ${inact} inativo${inact === 1 ? '' : 's'}` : ''}`)),
       W(h('button', { class: 'btn pri', onclick: () => openWorker(null) }, icon('plus'), 'Novo funcionário'))),
     h('div', { class: 'toolbar' },
       h('div', { class: 'grow' }, icon('search'), h('input', { type: 'search', value: mem.wq ?? '', placeholder: 'Procurar nome, profissão ou telefone', 'aria-label': 'Procurar', oninput: (e) => { mem.wq = e.target.value; remember(); applySearch(); } })),
       sel('wdel', [['', 'Todas as delegações'], ...D.delegations.filter(([k]) => dels.includes(k)).map(([k, l]) => [k, l]), ...(dels.includes('pendente') ? [['pendente', 'Pendentes (sem delegação)']] : [])], 'Delegação'),
       profs.length && mem.wfree !== 'resp' ? sel('wprof', [['', 'Todas as profissões'], ...profs.map((p) => [p, p])], 'Profissão') : null,
-      seg([['', 'Todos'], ['sem', 'Sem alojamento'], ['proprio', 'Alojamento próprio'], ['rever', `Por rever (${toReview().length})`], ['resp', '★ Responsáveis']], mem.wfree || '', (v) => { mem.wfree = v; remember(); render(); }), count),
+      seg([['', 'Todos'], ['sem', 'Sem alojamento'], ['proprio', 'Alojamento próprio'], ['rever', `Por rever (${toReview().length})`], ['resp', '★ Responsáveis'], ...(inact ? [['inativos', `Inativos (${inact})`]] : [])], mem.wfree || '', (v) => { mem.wfree = v; remember(); render(); }), count),
     ['rever', 'resp'].includes(mem.wfree) ? null : reviewAlert(),
     content);
 }

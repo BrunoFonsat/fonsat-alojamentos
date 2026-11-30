@@ -718,7 +718,10 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
             await audit(t, u, { entity: 'worker', id: wid, delegation: h.delegation, action: 'create', summary: `Funcionário «${name}» criado a partir da lista semanal de «${h.name}»`, after: { name, delegation: h.delegation } });
             w = { id: wid, name, delegation: h.delegation, own_housing: 0 };
             undo.workers.push(wid);
-          } else w = await workerInScope(t, u, Number(e.worker_id));
+          } else {
+            w = await workerInScope(t, u, Number(e.worker_id));
+            if (w.active === 0) throw new HttpError(422, `«${w.name}» está inativo. Reative-o primeiro ou escolha outro funcionário.`);
+          }
           // já está noutro alojamento? só com transferência confirmada (sai de lá e entra aqui hoje)
           const today0 = new Date().toISOString().slice(0, 10);
           const elsewhere = await t.get(`SELECT s.*, h2.name hname, h2.delegation hdel FROM stays s JOIN houses h2 ON h2.id=s.house_id
@@ -844,6 +847,40 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     });
   }
 
+  /**
+   * Inativar (deixou a empresa) ou reativar um funcionário. Mantém todo o histórico.
+   * Se ainda estiver alojado, dá a saída no mesmo passo (data e motivo obrigatórios) e deixa de ser responsável.
+   */
+  async function setWorkerActive(u, id, body) {
+    const active = body?.active ? 1 : 0;
+    return db.tx(async (t) => {
+      const w = await workerInScope(t, u, id);
+      if (!isGestor(u) && w.delegation != null && w.delegation !== u.delegation) throw new HttpError(403, 'Só o gestor pode inativar funcionários de outra delegação.');
+      if ((w.active ?? 1) === active) throw new HttpError(422, active ? 'Este funcionário já está ativo.' : 'Este funcionário já está inativo.');
+      let note = '';
+      if (!active) {
+        const st = await t.get('SELECT s.*, h.name hname, h.delegation hdel FROM stays s JOIN houses h ON h.id=s.house_id WHERE s.worker_id=? AND (s.end_date IS NULL OR s.end_date>?) ORDER BY s.start_date DESC LIMIT 1', [w.id, today()]);
+        if (st) {
+          const date = String(body.date ?? ''), reason = String(body.reason ?? '').trim();
+          if (!isDate(date)) throw new HttpError(422, `«${w.name}» está alojado em «${st.hname}»: indique a data de saída.`, { needExit: true });
+          if (!reason) throw new HttpError(422, 'Motivo da saída: obrigatório.', { needExit: true });
+          if (reason.length > 120) throw new HttpError(422, 'Motivo: máximo 120 caracteres.');
+          if (date < st.start_date) throw new HttpError(422, 'A saída não pode ser antes da entrada.');
+          if (!canDel(u, st.hdel)) throw new HttpError(403, `«${w.name}» está num alojamento de outra delegação («${st.hname}»). Peça ao gestor.`);
+          const later = await t.get('SELECT 1 FROM stays WHERE worker_id=? AND start_date>? AND id<>?', [w.id, date, st.id]);
+          if (later) throw new HttpError(409, `«${w.name}» tem entradas marcadas depois de ${date}. Corrija primeiro os registos de alojamento.`);
+          await t.run('UPDATE stays SET end_date=?, exit_reason=? WHERE id=?', [date, reason, st.id]);
+          await dropResponsible(t, st.house_id, w.id);
+          await audit(t, u, { entity: 'stay', id: st.id, house_id: st.house_id, delegation: st.hdel, action: 'update', summary: `Saída de «${w.name}» de «${st.hname}» a ${date} — ${reason} (funcionário inativado)`, before: { end_date: st.end_date }, after: { end_date: date, exit_reason: reason } });
+          note = ` (saída de «${st.hname}» a ${date})`;
+        }
+      }
+      await t.run('UPDATE workers SET active=? WHERE id=?', [active, w.id]);
+      await audit(t, u, { entity: 'worker', id: w.id, delegation: w.delegation, action: 'update', summary: `Funcionário «${w.name}» ${active ? 'reativado' : 'inativado'}${note}`, before: { active: w.active ?? 1 }, after: { active } });
+      return { ok: true, active };
+    });
+  }
+
   // ---------- entradas, saídas e transferências ----------
   async function enter(u, body) {
     const date = String(body.date ?? ''), reason = String(body.reason ?? '').trim();
@@ -856,6 +893,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       // só funcionários que já existem: para criar alguém usa-se «Novo funcionário» (evita repetidos)
       if (!body.worker_id) throw new HttpError(422, 'Escolha um funcionário da lista. Se ainda não existir, crie-o primeiro em «Funcionários → Novo funcionário».');
       w = await workerInScope(t, u, body.worker_id);
+      if (w.active === 0) throw new HttpError(422, `«${w.name}» está inativo. Reative-o primeiro (Funcionários).`);
       await assertNoOverlap(t, w.id, date, null);
       if (w.delegation == null) await t.run('UPDATE workers SET delegation=? WHERE id=?', [h.delegation, w.id]); // deixa de estar pendente
       if (w.own_housing) await t.run('UPDATE workers SET own_housing=0 WHERE id=?', [w.id]); // passa a ter alojamento da empresa
@@ -1210,6 +1248,8 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const vm = /^\/api\/(investments|graces)\/(\d+)\/void$/.exec(p);
     if (vm && m === 'POST') return send(res, 200, await voidRow(u, vm[1], vm[2], await readJson(req)));
     if (m === 'PUT' && p === '/api/workers') return send(res, 200, await saveWorker(u, await readJson(req)));
+    const wa = /^\/api\/workers\/(\d+)\/active$/.exec(p);
+    if (wa && m === 'POST') return send(res, 200, await setWorkerActive(u, wa[1], await readJson(req)));
     if (m === 'PUT' && p === '/api/stays') return send(res, 200, await saveStay(u, await readJson(req)));
     if (m === 'POST' && /^\/api\/stays\/\d+\/delete$/.test(p)) { await deleteStay(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }
     if (m === 'POST' && p === '/api/stays/enter') return send(res, 200, await enter(u, await readJson(req)));

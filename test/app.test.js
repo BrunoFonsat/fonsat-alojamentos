@@ -905,3 +905,30 @@ test('lista semanal: desfazer logo a seguir repõe transferência, saída, respo
     assert.equal(hist.status, 200); assert.equal(hist.json[0].house, 'Y destino'); assert.equal(hist.json[0].status, 'aplicado'); assert.ok(!('undo' in hist.json[0].decision));
   } finally { server.close(); }
 });
+
+test('funcionário: inativar dá saída se estiver alojado, sai das entradas e pode ser reativado', async () => {
+  const { server, client } = await boot();
+  try {
+    const a = client(); await a.login('ast@t.pt');
+    const hX = (await a('PUT', '/api/houses', { name: 'Casa Inativos', capacity: 3 })).json.id;
+    const e = (await a('POST', '/api/stays/enter', { house_id: hX, worker_name: 'PESSOA SAI', date: '2026-11-01', reason: 'x' })).json;
+    await a('PUT', `/api/houses/${hX}/responsible`, { worker_id: e.worker_id });
+    // alojado: exige data e motivo
+    let r = await a('POST', `/api/workers/${e.worker_id}/active`, { active: 0 });
+    assert.equal(r.status, 422); assert.equal(r.json.needExit, true);
+    r = await a('POST', `/api/workers/${e.worker_id}/active`, { active: 0, date: '2026-11-20', reason: 'Fim de contrato' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    let d = (await a('GET', '/api/data')).json;
+    assert.equal(d.workers.find((w) => w.id === e.worker_id).active, 0);
+    assert.equal(d.stays.find((s) => s.id === e.id).end_date, '2026-11-20');
+    assert.equal(d.houses.find((x) => x.id === hX).responsible_id, null);
+    // inativo não entra
+    r = await a('POST', '/api/stays/enter', { house_id: hX, worker_id: e.worker_id, date: '2026-11-25', reason: 'x' });
+    assert.equal(r.status, 422); assert.match(r.json.error, /inativo/);
+    assert.equal((await a('POST', `/api/workers/${e.worker_id}/active`, { active: 0 })).status, 422);
+    // reativar
+    assert.equal((await a('POST', `/api/workers/${e.worker_id}/active`, { active: 1 })).status, 200);
+    assert.equal((await a('POST', '/api/stays/enter', { house_id: hX, worker_id: e.worker_id, date: '2026-11-25', reason: 'Regresso' })).status, 200);
+    assert.ok((await a('GET', '/api/audit')).json.some((x) => /inativado \(saída de «Casa Inativos» a 2026-11-20\)/.test(x.summary)));
+  } finally { server.close(); }
+});
