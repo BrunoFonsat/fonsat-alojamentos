@@ -1104,7 +1104,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
           let pin = link ? { ...link, geo_source: 'link' } : null;
           if (!pin && row.building) pin = await t.get('SELECT lat, lng, geo_source FROM houses WHERE building=? COLLATE NOCASE AND delegation=? AND lat IS NOT NULL LIMIT 1', [row.building, row.delegation]);
           const id = (await t.run(`INSERT INTO houses(${cols.join(',')},lat,lng,geo_source) VALUES(${cols.map(() => '?').join(',')},?,?,?)`,
-            [...cols.map((c) => row[c] ?? (c === 'active' ? 1 : c === 'deposit_available' ? 0 : ['region', 'address', 'location_url', 'owner_name', 'notes', 'code', 'building'].includes(c) ? '' : null)), pin?.lat ?? null, pin?.lng ?? null, pin?.geo_source ?? null])).lastInsertRowid;
+            [...cols.map((c) => row[c] ?? (c === 'active' ? 1 : c === 'deposit_available' || c === 'deducts' ? 0 : ['region', 'address', 'location_url', 'owner_name', 'notes', 'code', 'building'].includes(c) ? '' : null)), pin?.lat ?? null, pin?.lng ?? null, pin?.geo_source ?? null])).lastInsertRowid;
           await audit(t, u, { entity: 'house', id, house_id: id, delegation: row.delegation, action: 'create', summary: `Alojamento «${row.name}» criado (${delLabel(row.delegation)})${note}`, after: row });
           done.houses.create++;
         } else if (r.action === 'fill') {

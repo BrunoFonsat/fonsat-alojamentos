@@ -932,3 +932,16 @@ test('funcionário: inativar dá saída se estiver alojado, sai das entradas e p
     assert.ok((await a('GET', '/api/audit')).json.some((x) => /inativado \(saída de «Casa Inativos» a 2026-11-20\)/.test(x.summary)));
   } finally { server.close(); }
 });
+
+test('alojamento: «desconta dos funcionários» grava-se, por omissão é 0 e não altera o custo', async () => {
+  const { server, client } = await boot();
+  try {
+    const a = client(); await a.login('ast@t.pt');
+    const h1 = (await a('PUT', '/api/houses', { name: 'Casa Desconta', capacity: 2, rent: 600, deducts: 1 })).json.id;
+    const h2 = (await a('PUT', '/api/houses', { name: 'Casa Normal', capacity: 2, rent: 600 })).json.id;
+    const d = (await a('GET', '/api/data')).json;
+    const x1 = d.houses.find((x) => x.id === h1), x2 = d.houses.find((x) => x.id === h2);
+    assert.equal(x1.deducts, 1); assert.equal(x2.deducts, 0);
+    assert.equal(x1.rent, 600); // só informativo: o custo mantém-se
+  } finally { server.close(); }
+});

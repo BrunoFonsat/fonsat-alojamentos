@@ -98,7 +98,8 @@ export const ADDED_COLUMNS = { checkins: { decision: 'TEXT' }, stays: { room_id:
   geo_review: 'INTEGER NOT NULL DEFAULT 0',        // 1 = pino por confirmar (morada mudou com pino manual, ou pino aproximado)
   building: "TEXT NOT NULL DEFAULT ''",            // edifício: andares do mesmo prédio partilham um pino no mapa
   responsible_id: 'INTEGER',                       // funcionário responsável (alojado nesta casa): envia a lista semanal
-  occ_checked: 'TEXT',                             // data em que se confirmou que a casa está vazia (sem registos, a ocupação é desconhecida)
+  occ_checked: 'TEXT',
+  deducts: 'INTEGER NOT NULL DEFAULT 0',             // 1 = a empresa paga, mas desconta o alojamento aos funcionários (só informativo; o custo conta)                             // data em que se confirmou que a casa está vazia (sem registos, a ocupação é desconhecida)
 } };
 
 /** Coordenadas escritas num link do Google Maps (…/@43.36,-5.85,… · ?q=43.36,-5.85 · !3d43.36!4d-5.85). Links curtos não as têm. */
@@ -130,6 +131,7 @@ export const ENTITIES = {
     contract_end: { t: 'date', label: 'Fim do contrato' },
     deposit_amount: { t: 'num', min: 0, label: 'Caução' },
     deposit_available: { t: 'bool', def: 0, label: 'Caução disponível' },
+    deducts: { t: 'bool', def: 0, label: 'Desconta dos funcionários' },
     active: { t: 'bool', def: 1, label: 'Ativa' },
     notes: { t: 'text', def: '', max: 500, label: 'Notas' } } },
   adjustments: { table: 'expense_adjustments', label: 'Acerto de despesas', fields: {

@@ -464,7 +464,7 @@ function houseForm(x, delegation, d) {
   const f = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(f));
-    for (const k of ['deposit_available', 'active']) b[k] = f.querySelector(`[name=${k}]`).checked ? 1 : 0;
+    for (const k of ['deposit_available', 'deducts', 'active']) b[k] = f.querySelector(`[name=${k}]`).checked ? 1 : 0;
     let r;
     try { r = await api('PUT', '/api/houses', { ...(x ? { id: x.id } : {}), ...b, ...(editor ? { room_list: editor.rows() } : {}) }); }
     catch (err) { if (err.status === 401) { user = null; render(); return; } box.replaceChildren(alert('bad', err.message)); return; }
@@ -502,6 +502,7 @@ function houseForm(x, delegation, d) {
   field('Fim do contrato', h('input', { name: 'contract_end', type: 'date', value: v('contract_end') })),
   field('Caução (€)', h('input', { name: 'deposit_amount', inputmode: 'decimal', value: v('deposit_amount') }), 'Em branco = sem caução.'),
   h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'deposit_available', checked: !!v('deposit_available', 0) }), 'Caução disponível (a recuperar)'),
+  h('label', { class: 'chk full' }, h('input', { type: 'checkbox', name: 'deducts', checked: !!v('deducts', 0) }), 'Desconta dos funcionários (a empresa paga e desconta aos funcionários)'),
   h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'active', checked: !!v('active', 1) }), 'Alojamento ativo'),
   h('label', { class: 'f full' }, 'Notas', h('input', { name: 'notes', value: v('notes'), maxlength: 500 })),
   needCode ? h('label', { class: 'f full code' }, h('span', icon('lock'), ' Código de autorização do gestor *'), h('input', { name: 'auth_code', type: 'password', autocomplete: 'off', required: true }),
@@ -844,10 +845,13 @@ function passFilter(x) {
   return { ativas: x.active, livres: st === 'ok', cheias: st === 'full', excedidas: st === 'over', vazias: st === 'empty', porconfirmar: st === 'unknown', inativas: !x.active, todas: true }[mem.filter] ?? true;
 }
 const searchKey = (x) => `${x.code} ${x.name} ${x.building} ${x.region} ${x.address}`.toLowerCase();
+/** Alojamento que a empresa paga mas desconta aos funcionários: tarja na ficha e etiqueta no cartão (o custo conta na mesma). */
+const deductBanner = (x) => (x.deducts ? h('div', { class: 'alert info deduct', role: 'note' }, icon('users'), h('span', h('b', 'Desconta dos funcionários. '), 'A empresa paga este alojamento, mas desconta o valor aos funcionários alojados.')) : null);
+const deductTag = (x) => (x.deducts ? h('span', { class: 'tag2 deduct', title: 'A empresa paga e desconta aos funcionários' }, 'desconta') : null);
 function houseCard(x) {
   const s = stats(x), st = statusOf(x);
   return h('a', { class: `card s-${st}`, href: `#/casa/${x.id}`, 'data-q': searchKey(x) },
-    h('div', { class: 't' }, h('div', h('div', { class: 'name' }, x.name), h('div', { class: 'reg' }, [x.code, x.building ? `Ed. ${x.building}` : null, x.region || '—'].filter(Boolean).join(' · '))), alertChip(houseAlerts(x))),
+    h('div', { class: 't' }, h('div', h('div', { class: 'name' }, x.name, deductTag(x)), h('div', { class: 'reg' }, [x.code, x.building ? `Ed. ${x.building}` : null, x.region || '—'].filter(Boolean).join(' · '))), alertChip(houseAlerts(x))),
     h('div', { class: 'big' }, `${s.used}${s.cap != null ? `/${s.cap}` : ''}`, h('small', 'camas'), x.active && s.cap == null ? h('small', { class: 'need warn-t', title: 'Lotação por preencher' }, ' lotação ?') : null), occBar(s.used, s.cap),
     h('div', { class: 'row key' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))),
     confirmedNote(x));
@@ -873,7 +877,7 @@ function buildingCard(it) {
     h('div', { class: 'big' }, `${T.usedKnown}${T.cap ? `/${T.cap}` : ''}`, h('small', 'camas no edifício')), occBar(T.usedKnown, T.cap),
     T.nUnknown ? h('div', { class: 'row' }, h('span', `${T.nUnknown} andar${T.nUnknown === 1 ? '' : 'es'} por confirmar`), h('b', `${T.usedUnknown} pessoas`)) : null,
     h('ul', { class: 'floors' }, xs.map((x) => { const fs = stats(x), fst = statusOf(x);
-      return h('li', h('span', { class: `dot s-${fst}`, title: STATUS[fst] }), h('a', { href: `#/casa/${x.id}` }, x.name),
+      return h('li', h('span', { class: `dot s-${fst}`, title: STATUS[fst] }), h('a', { href: `#/casa/${x.id}` }, x.name), deductTag(x),
         h('span', { class: 'muted small' }, `${fs.used}${fs.cap != null ? `/${fs.cap}` : ''}${fs.free != null && fs.free > 0 ? ` · ${fs.free} livre${fs.free === 1 ? '' : 's'}` : ''}`), confirmedNote(x)); })),
     h('div', { class: 'row key' }, h('span', 'Custo mensal'), h('b', `${eur(T.cost, 0)}${T.perPerson != null ? ` · ${eur(T.perPerson, 0)}/pessoa` : ''}`)));
 }
@@ -1029,6 +1033,7 @@ function viewHouse(id) {
       h('div', { class: 'acts' },
         url ? h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('pin'), 'Ver no mapa', icon('ext')) : null,
         W(h('button', { class: 'btn', onclick: () => openHouseForm(x), title: isGestor() ? '' : 'Pede o código de autorização do gestor' }, icon(isGestor() ? 'edit' : 'lock'), 'Editar')))),
+    deductBanner(x),
     ...houseAlerts(x).map((a) => alert(a.level === 'bad' ? 'bad' : 'warn', a.text + '.')),
     h('div', { class: 'kpis' },
       kpi(h('span', icon('bed'), 'Ocupação'), h('span', num(s.used), s.cap != null ? h('small', ` / ${s.cap}`) : null), x.rooms != null ? `${x.rooms} quartos` : null, '', occBar(s.used, s.cap)),
@@ -2036,7 +2041,7 @@ function cardsView() {
       const go = (e) => { if (isH) return; e.preventDefault(); if (g.kind === 'd') DRILL.d = g.key; else DRILL.r = g.key; render(); };
       const usedTxt = isH ? (s.used == null ? 'por confirmar' : s.used === 0 ? 'vazio' : num(s.used)) : num(A.people);
       return h('a', { class: `card dcard c-${st}`, href: isH ? `#/casa/${g.x.id}` : '#/', onclick: go },
-        h('div', { class: 't' }, h('div', h('div', { class: 'name' }, g.label), h('div', { class: 'reg' }, isH ? [g.x.code, REG(g.x), DEL_SHORT[g.x.delegation]].filter(Boolean).join(' · ') : `${A.n} alojamento${A.n === 1 ? '' : 's'}`)), isH ? null : h('span', { class: 'go' }, 'abrir ›')),
+        h('div', { class: 't' }, h('div', h('div', { class: 'name' }, g.label, isH ? deductTag(g.x) : null), h('div', { class: 'reg' }, isH ? [g.x.code, REG(g.x), DEL_SHORT[g.x.delegation]].filter(Boolean).join(' · ') : `${A.n} alojamento${A.n === 1 ? '' : 's'}`)), isH ? null : h('span', { class: 'go' }, 'abrir ›')),
         h('div', { class: 'big' }, eur(isH ? s.cost : A.cost || null, 0), h('small', 'por mês'), isH ? noRentMark(s) : null),
         h('div', { class: 'row' }, h('span', 'Funcionários alojados'), h('b', usedTxt)),
         h('div', { class: 'row key camas' }, h('span', 'Camas'), h('b', isH ? (s.cap == null ? 'lotação ?' : `${s.used ?? '?'} de ${s.cap}`) : h('span', `${num(A.usedKnownCap)} de ${num(A.cap)}`, A.people > A.usedKnownCap ? h('small', { class: 'need', title: 'Funcionários em alojamentos sem lotação registada' }, ` +${A.people - A.usedKnownCap} sem lotação`) : null))),
@@ -2191,6 +2196,7 @@ function viewHouseDir(x) {
     h('div', { class: 'head' },
       h('div', h('h1', x.name), h('div', { class: 'sub' }, ppChip(s.state, s.perPerson, s.state === 'empty'), h('span', [x.code, x.building ? `Edifício ${x.building}` : null, x.region, delLabel(x.delegation)].filter(Boolean).join(' · ')), x.active ? null : chip('', 'Inativo'))),
       chip('', icon('lock'), 'Só consulta')),
+    deductBanner(x),
     p.length ? h('p', { class: 'pendline' }, h('b', 'Dados por confirmar: '), p.join(' · ')) : null,
     h('div', { class: 'kpis' },
       kpi(h('span', icon('users'), 'Pessoas alojadas'), s.used == null ? '?' : h('span', num(s.used), s.cap != null ? h('small', ` / ${s.cap} camas`) : h('small', ' · lotação ?')), s.lowOcc ? `ocupação abaixo de ${LOWP()}` : null, '', occBar(s.used ?? 0, s.cap)),
