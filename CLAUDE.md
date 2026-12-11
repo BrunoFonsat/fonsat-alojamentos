@@ -25,11 +25,11 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 
 | Perfil | Vê | Pode |
 |---|---|---|
-| **Gestor** | Todas as delegações e o painel geral | Tudo: alterar, importar e exportar em todas. Gere os **utilizadores**. |
-| **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação (sem código desde 11/12/2026). |
-| **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Altera como o coordenador** (desde 11/12/2026): sem delegação, em todas; com delegação, só nessa. Importa e exporta Excel, vê telefones. **Não** vê o histórico de edições (só Confirmações) nem gere utilizadores. |
+| **Gestor** | Todas as delegações e o painel geral | Tudo: alterar, importar e exportar em todas. Vê o **histórico** (edições e confirmações). **Não** gere utilizadores (desde 11/12/2026). |
+| **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação (sem código desde 11/12/2026). **Não** vê o histórico (menu, aba Confirmações nem separador «Histórico» da ficha, onde estava «Corrigir» dos registos antigos). |
+| **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Altera como o coordenador** (desde 11/12/2026): sem delegação, em todas; com delegação, só nessa. Importa e exporta Excel, vê telefones. **Não** vê o histórico (nem Confirmações) nem gere utilizadores. |
 | **Diretor** (27/11/2026, fase 1) | Todas as delegações, na **Visão do Diretor** | **Só consulta.** Dos funcionários vê só nome, profissão, entrada e quarto: sem telefones, empresa, motivos nem listas semanais (o servidor nem os envia). Só altera as suas definições: **limite de custo por pessoa** (vazio = sem limite) e **ocupação mínima** (50 % por omissão), com histórico. Não exporta Excel nem vê o histórico de edições. |
-| **Master** (30/11/2026) | Tudo | Tudo o que o gestor faz, mais as definições do Diretor. No menu, **«Ver como: Gestor / Diretor / Admin»** desenha a página como esse perfil a vê (para conferir); alterar dados só na visão Gestor. Só um master cria contas master ou tira esse perfil; ninguém muda o perfil da própria conta. |
+| **Master** (30/11/2026) | Tudo | Tudo o que o gestor faz, mais as definições do Diretor e a **gestão de utilizadores** (criar, editar, desativar, repor palavra-passe: só o master, desde 11/12/2026). No menu, **«Ver como: Gestor / Diretor / Admin»** desenha a página como esse perfil a vê (para conferir); alterar dados só na visão Gestor. Só um master cria contas master ou tira esse perfil; ninguém muda o perfil da própria conta. |
 
 - Visão do Diretor: os cartões principais são os do painel geral; o «Custo por pessoa» fica **verde até ao limite e vermelho acima** (sem limite definido, sem cor); nos cartões por camada o alojamento **vazio** fica destacado a cinzento.
 
@@ -49,7 +49,7 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 
 - Login com email e palavra-passe, sem MFA. O primeiro gestor é `gerencia@fonsat.pt`.
 - **Só leitura garantida no servidor:** o Diretor recebe 403 em qualquer pedido que não seja de leitura, exceto sair e mudar a sua palavra-passe, e também em `/api/audit` (o Administrativo também não acede a `/api/audit`). Na página, os botões de alteração ficam escondidos (`W()` / `RO()` em `public/app.js`).
-- **Utilizadores** (menu, só o gestor): criar, editar e desativar.
+- **Utilizadores** (menu, só o master): criar, editar e desativar. O histórico é só de acrescentar: ninguém o altera nem apaga, nem o master.
   - Campos: nome, email, perfil e delegação.
   - **Desativar** em vez de apagar, para o histórico manter o nome.
   - Mudar perfil, delegação, email ou desativar **termina as sessões** dessa pessoa, para as permissões novas valerem logo.
@@ -59,7 +59,7 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
   - ao criar um utilizador, a aplicação gera uma temporária, por exemplo `Kx7m-p4Qr-9tWz`. É mostrada **uma única vez** ao gestor, para a enviar à pessoa;
   - no 1.º login a pessoa é **obrigada a escolher a sua** (mínimo 10 caracteres, diferente da temporária). Até lá o servidor só aceita mudar a palavra-passe ou sair;
   - mudar a palavra-passe termina as outras sessões.
-- **Repor palavra-passe** (gestor, em Utilizadores → Editar): gera uma temporária nova (mostrada uma vez, com «Copiar email e palavra-passe»), obriga a escolher outra no próximo login, termina as sessões dessa pessoa e limpa as tentativas falhadas dela. **Não reativa** contas inativas. Não serve para a própria conta (`POST /api/users/:id/reset`).
+- **Repor palavra-passe** (master, em Utilizadores → Editar): gera uma temporária nova (mostrada uma vez, com «Copiar email e palavra-passe»), obriga a escolher outra no próximo login, termina as sessões dessa pessoa e limpa as tentativas falhadas dela. **Não reativa** contas inativas. Não serve para a própria conta (`POST /api/users/:id/reset`).
 - **Mudar a própria palavra-passe:** botão de cadeado no cartão do utilizador (fundo do menu), para qualquer perfil (`POST /api/auth/password`).
 - **Código de autorização do gestor: retirado (11/12/2026).** Coordenador e administrativo alteram sem código (editar e apagar alojamentos, mudar pinos, corrigir/apagar registos, quartos, património, investimentos, carências, Excel). A rota `/api/settings/auth-code` e o campo `authCodeSet` foram retirados; `requireAuthCode()` ficou como função vazia. O valor antigo em `settings.auth_code` fica na BD sem uso. O histórico continua a registar quem alterou.
 - Cada alteração fica no **histórico de edições**: quem, quando, e o valor antes e depois.

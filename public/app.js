@@ -80,8 +80,8 @@ const isAdm = () => role() === 'administrativo';
 const seesAll = () => isGestor() || ((isDir() || isAdm()) && !user.delegation);
 /** Altera em todas as delegações: gestor e administrativo sem delegação. */
 const isWide = () => isGestor() || (isAdm() && !user.delegation);
-/** O administrativo não vê o histórico de edições (só as confirmações). */
-const noAudit = () => RO() || isAdm();
+/** Histórico (edições, confirmações e separador da ficha): só gestor e master (11/12/2026). */
+const noAudit = () => !isGestor();
 /** Controlo de alteração: escondido nos perfis só de leitura. */
 const W = (node) => (RO() ? null : node);
 const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo', diretor: 'Diretor', master: 'Master' };
@@ -1121,7 +1121,8 @@ function viewHouse(id) {
   if (!x) return h('div', alert('bad', 'Alojamento inexistente ou fora da sua delegação.'), h('a', { href: '#/' }, '← Voltar'));
   if (isDir()) return viewHouseDir(x);
   const s = stats(x), occ = occupantsNow(x.id), url = mapUrl(x);
-  const tab = TABS.some(([k]) => k === mem.tab) ? mem.tab : 'ocupantes';
+  const tabs = TABS.filter(([k]) => k !== 'historico' || !noAudit());
+  const tab = tabs.some(([k]) => k === mem.tab) ? mem.tab : 'ocupantes';
   const body = { ocupantes: tabOccupants, custos: tabCosts, dados: tabData, patrimonio: tabAssets, investimentos: tabInvest, carencias: tabGraces, historico: tabHistory }[tab](x, s, occ);
   // vindo de um alerta: abre o formulário de edição ou desce até ao mapa / aos ocupantes
   if (goAlert?.id === x.id) {
@@ -1146,7 +1147,7 @@ function viewHouse(id) {
       kpi('Custo mensal', eur(s.cost, 0), monthLabel(thisMonth())),
       kpi('Custo por pessoa', eur(s.perPerson, 0), 'custo ÷ alojados hoje', 'main')),
     locationBlock(x),
-    h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.tab = k; remember(); render(); } }, l))),
+    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.tab = k; remember(); render(); } }, l))),
     body);
 }
 /** Número para o WhatsApp: só algarismos com indicativo; sem indicativo, o do país da delegação (Porto 351, resto 34). */
@@ -1796,9 +1797,9 @@ function viewNewPassword() {
   return f;
 }
 
-// ---------- utilizadores (gestor) ----------
+// ---------- utilizadores (só master) ----------
 function viewUsers() {
-  if (!isGestor()) return alert('bad', 'Só o gestor gere os utilizadores.');
+  if (!isMaster()) return alert('bad', 'Só o master gere os utilizadores.');
   const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   const load = async () => {
     let list;
@@ -1813,9 +1814,10 @@ function viewUsers() {
     h('div', { class: 'head' }, h('div', h('h1', 'Utilizadores'), h('div', { class: 'sub' }, 'Quem entra na aplicação e o que pode fazer')),
       h('button', { class: 'btn pri', onclick: () => openUser(null, load) }, icon('plus'), 'Novo utilizador')),
     h('section', { class: 'panel' }, h('dl', { class: 'facts' },
-      h('dt', 'Gestor'), h('dd', 'Tudo, em todas as delegações. Gere os utilizadores.'),
-      h('dt', 'Coordenador'), h('dd', 'Vê e altera só a sua delegação.'),
-      h('dt', 'Administrativo'), h('dd', 'Vê e altera todas as delegações ou só uma. Pode exportar Excel e ver telefones; não vê o histórico de edições.'))),
+      h('dt', 'Master'), h('dd', 'Tudo o que o gestor faz; é o único que cria, altera, desativa e repõe a palavra-passe dos utilizadores.'),
+      h('dt', 'Gestor'), h('dd', 'Tudo, em todas as delegações. Vê o histórico.'),
+      h('dt', 'Coordenador'), h('dd', 'Vê e altera só a sua delegação. Não vê o histórico.'),
+      h('dt', 'Administrativo'), h('dd', 'Vê e altera todas as delegações ou só uma. Pode exportar Excel e ver telefones. Não vê o histórico.'))),
     h('section', { class: 'panel' }, box));
 }
 /** Mostra (uma única vez) a palavra-passe temporária para enviar à pessoa. */
@@ -2431,9 +2433,9 @@ function side(route) {
       h('div', { class: 'sec' }, seesAll() ? 'Delegações' : 'Delegação'),
       ...(seesAll() ? D.delegations.map(([k, l]) => link(`d/${k}`, l, 'building')) : [link(`d/${user.delegation}`, delLabel(user.delegation), 'building')]),
       h('div', { class: 'sec' }, 'Geral'),
-      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), isDir() ? null : link('historico', 'Histórico', 'clock'),
+      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), noAudit() ? null : link('historico', 'Histórico', 'clock'),
       RO() ? null : (() => { const n = pendingReviews().length; const a = link('correcoes', 'Correções', 'list'); if (n) a.append(h('span', { class: 'navbadge', title: `${n} por aplicar` }, String(n))); return a; })(),
-      isGestor() ? link('utilizadores', 'Utilizadores', 'users') : null,
+      isMaster() ? link('utilizadores', 'Utilizadores', 'users') : null,
       null),
     h('div', { class: 'foot' },
       isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
@@ -2457,7 +2459,7 @@ function render() {
   if (user.mustChange) { document.getElementById('side').replaceChildren(); document.body.classList.add('anon'); main.replaceChildren(viewNewPassword()); return; }
   // diretor: só a Visão do Diretor, o mapa, as fichas e as suas definições
   if (isDir() && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
-  if (route === 'utilizadores' && !isGestor()) route = '';
+  if ((route === 'utilizadores' && !isMaster()) || (route === 'historico' && noAudit())) route = '';
   document.getElementById('tip')?.setAttribute('hidden', '');
   if (!seesAll() && (route === '' || (/^d\//.test(route) && route !== `d/${user.delegation}`))) { route = `d/${user.delegation}`; history.replaceState(null, '', `#/${route}`); }
   side(route);

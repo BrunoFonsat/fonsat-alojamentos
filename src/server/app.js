@@ -1209,7 +1209,8 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (u.must_change && !['/api/auth/logout', '/api/auth/password'].includes(p)) throw new HttpError(403, 'Tem de escolher uma palavra-passe nova antes de continuar.', { mustChange: true });
     // administrativo: só leitura (também no servidor) — pode exportar Excel (GET) e mudar a sua palavra-passe; não vê o histórico de edições
     // diretor: só leitura, exceto as suas definições (limite e ocupação mínima); não exporta Excel (tem telefones)
-    if (u.role === 'administrativo' && p === '/api/audit') throw new HttpError(403, 'O seu perfil (administrativo) não tem acesso ao histórico de edições.');
+    // histórico (edições e confirmações): só gestor e master veem; ninguém o altera (só se acrescentam registos)
+    if ((p === '/api/audit' || p === '/api/checkins/historico') && !isGestor(u)) throw new HttpError(403, 'O seu perfil não tem acesso ao histórico.');
     if (readOnly(u)) {
       const label = 'diretor';
       const allowed = ['/api/auth/logout', '/api/auth/password', ...(isDiretor(u) ? ['/api/settings/diretor'] : [])];
@@ -1223,7 +1224,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     }
     if (m === 'POST' && p === '/api/auth/password') return send(res, 200, await changePassword(u, await readJson(req)));
     if (p === '/api/users' || p.startsWith('/api/users/')) {
-      if (!isGestor(u)) throw new HttpError(403, 'Só o gestor gere os utilizadores.');
+      if (!isMaster(u)) throw new HttpError(403, 'Só o master gere os utilizadores.'); // 11/12/2026: criar, editar, desativar e repor palavra-passe
       if (m === 'GET' && p === '/api/users') return send(res, 200, await db.all('SELECT id,email,name,role,delegation,active,must_change,created_at FROM users ORDER BY active DESC, name'));
       if (m === 'POST' && p === '/api/users') return send(res, 200, await createUser(u, await readJson(req)));
       const um = /^\/api\/users\/(\d+)$/.exec(p);

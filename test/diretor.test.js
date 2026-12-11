@@ -14,7 +14,8 @@ process.env.ALOJ_LOGIN_MAX = '1000';
 const PW = 'Teste-Aloj-2026!';
 async function boot(file) {
   const db = await openDb(file ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aloj-d-')), 't.sqlite'));
-  await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'gestor' });
+  await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'master' }); // desde 11/12/2026 só o master gere utilizadores
+  await upsertUser(db, { email: 'gest@t.pt', name: 'Gestor Só', password: PW, role: 'gestor' });
   const server = http.createServer(createApp(db)); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const login = async (email, password = PW) => {
@@ -71,7 +72,8 @@ test('diretor: define o limite de custo por pessoa e a ocupação mínima; fica 
   try {
     const g = await login('g@t.pt');
     const d = await newDirector(g, login);
-    assert.equal((await g('PUT', '/api/settings/diretor', { cost_limit: 150, low_occ: 50 })).status, 403);
+    const gs = await login('gest@t.pt');
+    assert.equal((await gs('PUT', '/api/settings/diretor', { cost_limit: 150, low_occ: 50 })).status, 403); // o gestor não; o master sim
     assert.equal((await d('PUT', '/api/settings/diretor', { cost_limit: -1, low_occ: 50 })).status, 422);
     assert.equal((await d('PUT', '/api/settings/diretor', { cost_limit: 150, low_occ: 0 })).status, 422);
     assert.equal((await d('PUT', '/api/settings/diretor', { cost_limit: 'abc', low_occ: 50 })).status, 422);
@@ -117,8 +119,13 @@ test('master: tudo o que o gestor faz, mais as definições do Diretor; só um m
   const { server, login, db } = await boot();
   try {
     await upsertUser(db, { email: 'm@t.pt', name: 'Master', password: PW, role: 'master', delegation: 'porto' });
-    const g = await login('g@t.pt'), m = await login('m@t.pt');
+    const g = await login('gest@t.pt'), m = await login('m@t.pt');
     assert.equal((await db.get("SELECT delegation FROM users WHERE email='m@t.pt'")).delegation, null);
+    // só o master gere utilizadores; o gestor vê o histórico mas não gere utilizadores
+    assert.equal((await g('GET', '/api/users')).status, 403);
+    assert.equal((await g('POST', '/api/users', { name: 'X', email: 'x@t.pt', role: 'coordenador', delegation: 'porto' })).status, 403);
+    assert.equal((await g('GET', '/api/audit')).status, 200);
+    assert.equal((await g('GET', '/api/checkins/historico')).status, 200);
     const data = (await m('GET', '/api/data')).json;
     assert.equal(data.dir.low_occ, 50);
     assert.equal((await m('PUT', '/api/houses', { name: 'Casa M', delegation: 'porto', capacity: 2, rent: 400 })).status, 200);

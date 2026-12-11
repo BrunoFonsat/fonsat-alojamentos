@@ -12,7 +12,8 @@ process.env.ALOJ_LOGIN_MAX = '1000';
 const PW = 'Teste-Aloj-2026!';
 async function boot() {
   const db = await openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aloj-u-')), 't.sqlite'));
-  await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'gestor' });
+  await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'master' }); // desde 11/12/2026 só o master gere utilizadores
+  await upsertUser(db, { email: 'gest@t.pt', name: 'Gestor Só', password: PW, role: 'gestor' });
   await upsertUser(db, { email: 'c@t.pt', name: 'Coord', password: PW, role: 'coordenador', delegation: 'asturias' });
   const server = http.createServer(createApp(db)); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;

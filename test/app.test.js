@@ -80,8 +80,8 @@ test('coordenador: só vê e altera a sua delegação; gestor vê tudo', async (
     // o coordenador da Catalunha não vê a Ana nem a estadia
     const dc = (await c('GET', '/api/data')).json;
     assert.equal(dc.workers.length, 0); assert.equal(dc.stays.length, 0);
-    // histórico também é filtrado
-    assert.ok((await c('GET', '/api/audit')).json.every((r) => r.delegation === 'catalunha'));
+    // histórico: só gestor e master (11/12/2026); coordenadores não veem
+    assert.equal((await c('GET', '/api/audit')).status, 403); assert.equal((await c('GET', '/api/checkins/historico')).status, 403);
   } finally { server.close(); }
 });
 
@@ -679,7 +679,7 @@ test('responsável e lista semanal: link público só desse alojamento; resposta
     assert.equal((await a('GET', '/api/data')).json.stays.find((x) => x.id === e2.id).end_date, null); // nada mudou
     const ap = await a('POST', `/api/checkins/${c.id}/apply`, { exits: [e2.worker_id], entries: [{ name: 'carla nova', worker_id: novo }, { name: 'Pessoa Desconhecida', reject: true }] });
     assert.equal(ap.status, 200); assert.deepEqual({ exits: ap.json.exits, entries: ap.json.entries, rejected: ap.json.rejected }, { exits: 1, entries: 1, rejected: 1 });
-    const hist = (await a('GET', `/api/audit?house=${h}`)).json.find((x) => x.entity === 'checkin' && /decidida/.test(x.summary));
+    const hist = (await g('GET', `/api/audit?house=${h}`)).json.find((x) => x.entity === 'checkin' && /decidida/.test(x.summary));
     assert.match(hist.summary, /saídas aceites: BRUNO SAI/); assert.match(hist.summary, /entradas aceites: CARLA NOVA/); assert.match(hist.summary, /novos recusados: «Pessoa Desconhecida»/);
     const dd = (await a('GET', '/api/data')).json;
     assert.ok(dd.stays.find((x) => x.id === e2.id).end_date);
@@ -725,7 +725,7 @@ test('pedir a todos: vários links de uma vez; alojamentos sem responsável ou d
 test('lista semanal: pessoas novas criadas ou recusadas; recusar tudo fica no histórico e não muda nada', async () => {
   const { server, client, base } = await boot();
   try {
-    const a = client(); await a.login('ast@t.pt');
+    const a = client(); await a.login('ast@t.pt'); const g = client(); await g.login('gestor@t.pt');
     const h = (await a('PUT', '/api/houses', { name: 'Casa D', capacity: 5 })).json.id;
     const e1 = (await a('POST', '/api/stays/enter', { house_id: h, worker_name: 'RESP D', date: '2026-11-01', reason: 'x' })).json;
     await a('PUT', `/api/houses/${h}/responsible`, { worker_id: e1.worker_id });
@@ -750,7 +750,7 @@ test('lista semanal: pessoas novas criadas ou recusadas; recusar tudo fica no hi
     d = (await a('GET', '/api/data')).json;
     assert.equal(d.checkins.find((c) => c.id === cid).status, 'arquivado');
     assert.ok(!d.workers.some((w) => /OUTRO NOME/.test(w.name)));
-    const sums = (await a('GET', `/api/audit?house=${h}`)).json.map((x) => x.summary);
+    const sums = (await g('GET', `/api/audit?house=${h}`)).json.map((x) => x.summary);
     // o Toninho não veio na 2.ª resposta (= «saiu»), mas recusar tudo não lhe dá saída: fica registado como saída recusada
     assert.ok(sums.some((x) => /recusada \(arquivada sem alterações\) — saídas recusadas: TONINHO; novos recusados: «Outro Nome»/.test(x)), sums.join('\n'));
     assert.ok(d.stays.some((s) => s.worker_id === t.id && s.house_id === h && !s.end_date));
@@ -855,7 +855,7 @@ test('lista semanal: desfazer logo a seguir repõe transferência, saída, respo
 test('funcionário: inativar dá saída se estiver alojado, sai das entradas e pode ser reativado', async () => {
   const { server, client } = await boot();
   try {
-    const a = client(); await a.login('ast@t.pt');
+    const a = client(); await a.login('ast@t.pt'); const g = client(); await g.login('gestor@t.pt');
     const hX = (await a('PUT', '/api/houses', { name: 'Casa Inativos', capacity: 3 })).json.id;
     const e = (await a('POST', '/api/stays/enter', { house_id: hX, worker_name: 'PESSOA SAI', date: '2026-11-01', reason: 'x' })).json;
     await a('PUT', `/api/houses/${hX}/responsible`, { worker_id: e.worker_id });
@@ -875,7 +875,7 @@ test('funcionário: inativar dá saída se estiver alojado, sai das entradas e p
     // reativar
     assert.equal((await a('POST', `/api/workers/${e.worker_id}/active`, { active: 1 })).status, 200);
     assert.equal((await a('POST', '/api/stays/enter', { house_id: hX, worker_id: e.worker_id, date: '2026-11-25', reason: 'Regresso' })).status, 200);
-    assert.ok((await a('GET', '/api/audit')).json.some((x) => /inativado \(saída de «Casa Inativos» a 2026-11-20\)/.test(x.summary)));
+    assert.ok((await g('GET', '/api/audit')).json.some((x) => /inativado \(saída de «Casa Inativos» a 2026-11-20\)/.test(x.summary)));
   } finally { server.close(); }
 });
 
