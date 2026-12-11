@@ -331,43 +331,13 @@ ul.floors .cnote{border:0;margin:0 0 0 auto;padding:0;font-size:11.5px}
 .panel.review{position:relative;z-index:5}.panel.review:focus-within{z-index:20}
 @media (max-width:600px){.wpickbox{display:block;width:100%;min-width:0;margin-top:6px}ul.wpick{width:100%;max-width:100%}ul.wpick .tag2{margin-left:0;white-space:normal}}
 
-/* ---------- PROTÓTIPO telemóvel (comparar A / B / C; só se aplica até 560px) ---------- */
-.mobproto{position:fixed;right:10px;bottom:10px;z-index:200;display:flex;gap:4px;align-items:center;padding:5px 6px 5px 10px;border-radius:999px;background:var(--ink);color:var(--panel);font-size:12px;box-shadow:var(--shadow-lg)}
-.mobproto button{border:0;border-radius:999px;padding:4px 10px;background:transparent;color:inherit;font:inherit;font-weight:700;cursor:pointer}.mobproto button[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink)}
+/* ---------- Telemóvel: quadros em 2 colunas compactas (opção A) ---------- */
 @media (max-width:560px){
-  /* comum a A, B e C: cartões principais (KPI) mais baixos, 3 por linha */
-  html[data-mob=a] .kpis,html[data-mob=b] .kpis,html[data-mob=c] .kpis{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-  html[data-mob=a] .kpi,html[data-mob=b] .kpi,html[data-mob=c] .kpi{padding:8px 9px}
-  html[data-mob=a] .kpi .l,html[data-mob=b] .kpi .l,html[data-mob=c] .kpi .l{font-size:11px}
-  html[data-mob=a] .kpi .v,html[data-mob=b] .kpi .v,html[data-mob=c] .kpi .v{font-size:17px}
-  html[data-mob=a] .kpi .s,html[data-mob=b] .kpi .s,html[data-mob=c] .kpi .s{font-size:10.5px;line-height:1.25}
-
-  /* A · 2 colunas compactas: tudo visível, letra mais pequena */
-  html[data-mob=a] .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  html[data-mob=a] .grid .card{padding:10px 10px 10px 13px;gap:6px}
-  html[data-mob=a] .grid .card .name{font-size:13.5px}html[data-mob=a] .grid .card .reg{font-size:11.5px}
-  html[data-mob=a] .grid .card .big{font-size:19px}html[data-mob=a] .grid .card .big small{display:block;margin:3px 0 0;font-size:11px}
-  html[data-mob=a] .grid .card .row{font-size:11.5px;gap:4px}html[data-mob=a] .grid .card .chip{font-size:11px;padding:1px 6px}
-  html[data-mob=a] .grid .card .cnote{font-size:10.5px}
-
-  /* B · 2 colunas, só o essencial (nome, ocupação, barra e custo por pessoa) */
-  html[data-mob=b] .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  html[data-mob=b] .grid .card{padding:10px 10px 10px 13px;gap:5px}
-  html[data-mob=b] .grid .card .name{font-size:13.5px}html[data-mob=b] .grid .card .reg{font-size:11.5px}
-  html[data-mob=b] .grid .card .big{font-size:20px}html[data-mob=b] .grid .card .big small{display:block;margin:3px 0 0;font-size:11px}
-  html[data-mob=b] .grid .card .row:not(.key),html[data-mob=b] .grid .card .occrow,html[data-mob=b] .grid .card ul.floors{display:none}
-  html[data-mob=b] .grid .card .row{font-size:11.5px}html[data-mob=b] .grid .card .chip{font-size:11px;padding:1px 6px}
-  html[data-mob=b] .grid .card .cnote{font-size:10.5px;margin-top:2px}
-
-  html[data-mob=a] .grid .card .row b,html[data-mob=b] .grid .card .row b{white-space:nowrap}html[data-mob=a] .grid .card .row,html[data-mob=b] .grid .card .row{flex-wrap:wrap;row-gap:0}
-  /* C · lista: uma linha por quadro (nome à esquerda, ocupação à direita, barra fina) */
-  html[data-mob=c] .grid{grid-template-columns:1fr;gap:6px}
-  html[data-mob=c] .grid .card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;padding:9px 12px 9px 14px}
-  html[data-mob=c] .grid .card>*{grid-column:1/-1}
-  html[data-mob=c] .grid .card>.t{grid-column:1;grid-row:1}html[data-mob=c] .grid .card>.big{grid-column:2;grid-row:1;font-size:17px;text-align:right}
-  html[data-mob=c] .grid .card .big small{display:block;font-size:10.5px;margin:2px 0 0}
-  html[data-mob=c] .grid .card .name{font-size:14px}html[data-mob=c] .grid .card .reg{font-size:11.5px}
-  html[data-mob=c] .grid .card .bar{height:4px}
-  html[data-mob=c] .grid .card .row:not(.key),html[data-mob=c] .grid .card .occrow,html[data-mob=c] .grid .card ul.floors{display:none}
-  html[data-mob=c] .grid .card .row{font-size:12px}html[data-mob=c] .grid .card .cnote{font-size:10.5px;margin:0;padding:0;border:0}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .grid .card{padding:10px 10px 10px 13px;gap:6px}
+  .grid .card .name{font-size:13.5px}.grid .card .reg{font-size:11.5px}
+  .grid .card .big{font-size:19px}.grid .card .big small{display:block;margin:3px 0 0;font-size:11px}
+  .grid .card .row{font-size:11.5px;gap:4px;flex-wrap:wrap;row-gap:0}.grid .card .row b{white-space:nowrap}
+  .grid .card .chip{font-size:11px;padding:1px 6px}
+  .grid .card .cnote{font-size:10.5px}
 }

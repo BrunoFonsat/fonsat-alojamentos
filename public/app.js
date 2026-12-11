@@ -2367,13 +2367,3 @@ try {
   if (user && !user.mustChange) await reload();
 } catch (e) { user = null; console.error(e.message); }
 render();
-
-// ---------- PROTÓTIPO (só em localhost): comparar versões do telemóvel A / B / C ----------
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
-  const MOB = [['', 'Atual'], ['a', 'A'], ['b', 'B'], ['c', 'C']];
-  let cur = ''; try { cur = localStorage.getItem('aloj-mob') ?? ''; } catch { /* sem armazenamento */ }
-  const apply = (v) => { cur = v; document.documentElement.dataset.mob = v; try { localStorage.setItem('aloj-mob', v); } catch { /* idem */ } bar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); };
-  const bar = h('div', { class: 'mobproto', role: 'group', 'aria-label': 'Protótipo do telemóvel' }, h('span', 'Protótipo'),
-    MOB.map(([v, l]) => h('button', { type: 'button', 'data-v': v, onclick: () => apply(v) }, l)));
-  document.body.append(bar); apply(cur);
-}
