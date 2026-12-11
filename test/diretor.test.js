@@ -60,7 +60,6 @@ test('diretor: vê todas as delegações, sem telefones nem motivos, e não alte
     // só leitura no servidor
     assert.equal((await d('PUT', '/api/houses', { id: hA, name: 'Oviedo 1', delegation: 'asturias' })).status, 403);
     assert.equal((await d('POST', '/api/stays/leave', { stay_id: data.stays[0].id, date: '2026-02-01', reason: 'x' })).status, 403);
-    assert.equal((await d('PUT', '/api/settings/auth-code', { code: 'abcdef' })).status, 403);
     assert.equal((await d('GET', '/api/audit')).status, 403);
     assert.equal((await d('GET', '/api/users')).status, 403);
     assert.equal((await d('GET', '/api/excel/exportar?delegacao=porto')).status, 403);
@@ -121,7 +120,7 @@ test('master: tudo o que o gestor faz, mais as definições do Diretor; só um m
     const g = await login('g@t.pt'), m = await login('m@t.pt');
     assert.equal((await db.get("SELECT delegation FROM users WHERE email='m@t.pt'")).delegation, null);
     const data = (await m('GET', '/api/data')).json;
-    assert.equal(data.dir.low_occ, 50); assert.ok('authCodeSet' in data);
+    assert.equal(data.dir.low_occ, 50);
     assert.equal((await m('PUT', '/api/houses', { name: 'Casa M', delegation: 'porto', capacity: 2, rent: 400 })).status, 200);
     assert.equal((await m('PUT', '/api/settings/diretor', { cost_limit: 200, low_occ: 50 })).status, 200);
     assert.equal((await m('GET', '/api/audit')).status, 200);

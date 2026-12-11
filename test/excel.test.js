@@ -128,12 +128,11 @@ test('excel: existentes só preenchem vazios; diferenças são avisos; nomes par
   } finally { server.close(); }
 });
 
-test('excel: coordenador só na sua delegação; preencher casas existentes pede o código', async () => {
+test('excel: coordenador só na sua delegação; preenche casas existentes sem código', async () => {
   const { server, client } = await boot();
   try {
     const g = await client('g@t.pt');
     const a = await client('a@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
     await g('PUT', '/api/houses', { name: 'Casa Ast', delegation: 'asturias' });
     await g('PUT', '/api/houses', { name: 'Casa Cat', delegation: 'catalunha' });
     const file = await xlsx({ houses: [{ name: 'Nova sem delegação' }, { name: 'Nova Cat', delegation: 'Catalunha' }, { name: 'Casa Ast', capacity: 3 }, { name: 'Casa Cat', capacity: 3 }],
@@ -143,10 +142,7 @@ test('excel: coordenador só na sua delegação; preencher casas existentes pede
     assert.match(P.houses[1].errors[0], /esta importação é só de Astúrias/);
     assert.match(P.houses[3].errors.join(' '), /noutra delegação/);
     assert.deepEqual(P.workers.map((r) => r.action), ['create', 'error']);
-    assert.equal(P.needAuth, true);
-    let r = await a('POST', '/api/excel/importar', { delegation: 'asturias', file });
-    assert.equal(r.status, 403); assert.equal(r.json.needAuth, true);
-    r = await a('POST', '/api/excel/importar', { delegation: 'asturias', file, auth_code: 'codigo-certo' });
+    const r = await a('POST', '/api/excel/importar', { delegation: 'asturias', file }); // preencher casas existentes: sem código
     assert.equal(r.status, 200);
     const d = (await g('GET', '/api/data')).json;
     assert.equal(d.houses.find((x) => x.name === 'Nova sem delegação').delegation, 'asturias');

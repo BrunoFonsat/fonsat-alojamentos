@@ -4,7 +4,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
-import { login, sessionFrom, rateLimit, attemptAllowed, authCodeHash, setAuthCode, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
+import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json' };
@@ -75,9 +75,11 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
   const isDiretor = (u) => u.role === 'diretor';
   /** Vê todas as delegações: o gestor, o diretor e o administrativo sem delegação atribuída. */
   const seesAll = (u) => isGestor(u) || isDiretor(u) || (u.role === 'administrativo' && !u.delegation);
-  /** Só leitura: administrativo e diretor (o diretor só grava as suas definições). */
-  const readOnly = (u) => u.role === 'administrativo' || isDiretor(u);
-  const canDel = (u, d) => isGestor(u) || u.delegation === d;
+  /** Só leitura: o diretor (só grava as suas definições). O administrativo altera como o coordenador (desde 11/12/2026). */
+  const readOnly = (u) => isDiretor(u);
+  /** Altera em todas as delegações: o gestor e o administrativo sem delegação atribuída. */
+  const isWide = (u) => isGestor(u) || (u.role === 'administrativo' && !u.delegation);
+  const canDel = (u, d) => isWide(u) || u.delegation === d;
 
   // ---------- histórico ----------
   /** Regista uma alteração: o que mudou (antes → depois), quem e quando. */
@@ -106,7 +108,6 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const adjustments = await db.all(`SELECT * FROM expense_adjustments WHERE house_id IN ${inIds} ORDER BY month DESC`);
     const workers = g ? await db.all('SELECT * FROM workers ORDER BY name')
       : await db.all(`SELECT * FROM workers WHERE delegation=? OR delegation IS NULL OR id IN (SELECT worker_id FROM stays WHERE house_id IN ${inIds}) ORDER BY name`, [u.delegation]);
-    const authCodeSet = !!(await authCodeHash(db));
     const me = { id: u.id, name: u.name, email: u.email, role: u.role, delegation: u.delegation };
     const parse = (r) => ({ ...r, hist: JSON.parse(r.hist || '[]') });
     const assets = (await db.all(`SELECT * FROM assets WHERE house_id IN ${inIds} ORDER BY house_id, id`)).map(parse);
@@ -122,7 +123,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         workers: workers.filter((w) => used.has(w.id)).map(({ id, name, profession }) => ({ id, name, profession })),
         dir: await dirSettings(), ...extra };
     }
-    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, authCodeSet: isGestor(u) ? authCodeSet : undefined, ...(isMaster(u) ? { dir: await dirSettings() } : {}), ...extra };
+    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, ...(isMaster(u) ? { dir: await dirSettings() } : {}), ...extra };
   }
   /** Histórico da renda, tirado do histórico de edições (criação e alterações do campo «Aluguer»). */
   async function rentHistory(inIds) {
@@ -319,7 +320,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
   async function workerInScope(t, u, id) {
     const w = await t.get('SELECT * FROM workers WHERE id=?', [Number(id)]);
     if (!w) throw new HttpError(404, 'Funcionário inexistente.');
-    if (isGestor(u) || w.delegation === u.delegation || w.delegation == null) return w; // pendentes: qualquer coordenador
+    if (isWide(u) || w.delegation === u.delegation || w.delegation == null) return w; // pendentes: qualquer coordenador
     const housed = await t.get('SELECT 1 FROM stays s JOIN houses h ON h.id=s.house_id WHERE s.worker_id=? AND h.delegation=?', [w.id, u.delegation]);
     if (!housed) throw new HttpError(404, 'Funcionário inexistente.');
     return w;
@@ -345,21 +346,13 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
    * Devolve o texto a juntar ao histórico.
    * Corre fora de transações (o limite de tentativas escreve na BD).
    */
-  async function requireAuthCode(u, body, what) {
-    if (isGestor(u)) return '';
-    const code = String(body?.auth_code ?? '');
-    const hash = await authCodeHash(db);
-    if (!hash) throw new HttpError(403, `${what} precisa do código de autorização, mas o gestor ainda não o definiu (Definições).`);
-    if (!code) throw new HttpError(403, `${what} precisa do código de autorização do gestor.`, { needAuth: true });
-    if (!(await attemptAllowed(db, `auth:${u.id}`, 8, 15 * 60 * 1000))) throw new HttpError(429, 'Demasiadas tentativas do código. Aguarde 15 minutos.');
-    if (!verifyPassword(code, hash)) throw new HttpError(403, 'Código de autorização errado.', { needAuth: true });
-    await db.run('DELETE FROM login_attempts WHERE key=?', [`auth:${u.id}`]);
-    return ' (autorizado com o código do gestor)';
-  }
+  // O código de autorização do gestor deixou de existir (11/12/2026): coordenador e administrativo alteram sem código.
+  // Mantém-se a função (devolve '') para não mexer em todas as chamadas; o histórico continua a registar quem alterou.
+  async function requireAuthCode() { return ''; }
 
   // ---------- casas ----------
   async function saveHouse(u, body) {
-    if (!isGestor(u)) body = { ...body, delegation: body.delegation || u.delegation };
+    if (!isWide(u)) body = { ...body, delegation: body.delegation || u.delegation };
     const row = check('houses', body);
     // novo alojamento com quartos (cada um com as suas camas): a lotação passa a ser a soma
     const roomList = !body.id && Array.isArray(body.room_list) ? body.room_list.filter((r) => String(r?.name ?? '').trim()) : [];
@@ -772,7 +765,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       const dec = JSON.parse(c.decision), undo = dec.undo;
       if (!undo) throw new HttpError(422, 'Esta lista foi aplicada antes de existir «Desfazer»; corrija os registos à mão.');
       if (Date.now() - Date.parse(c.applied_at) > UNDO_MIN * 60000) throw new HttpError(422, `Só é possível desfazer nos ${UNDO_MIN} minutos seguintes. Corrija os registos à mão (ficha do alojamento).`);
-      if (dec.by !== u.id && !isGestor(u)) throw new HttpError(403, 'Só quem aplicou esta lista (ou o gestor) a pode desfazer.');
+      if (dec.by !== u.id && !isWide(u)) throw new HttpError(403, 'Só quem aplicou esta lista (ou o gestor) a pode desfazer.');
       const changed = 'Entretanto houve outras alterações a estas pessoas; corrija os registos à mão.';
       for (const sid of undo.stays) { const s = await t.get('SELECT end_date FROM stays WHERE id=?', [sid]); if (!s || s.end_date != null) throw new HttpError(409, changed); }
       for (const e of undo.ended) { const s = await t.get('SELECT end_date FROM stays WHERE id=?', [e.id]); if (!s || s.end_date !== e.set) throw new HttpError(409, changed); }
@@ -819,7 +812,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
 
   // ---------- funcionários ----------
   async function saveWorker(u, body) {
-    if (!isGestor(u) && !body.id) body = { ...body, delegation: body.delegation || u.delegation };
+    if (!isWide(u) && !body.id) body = { ...body, delegation: body.delegation || u.delegation };
     const row = check('workers', body);
     // criar: na sua delegação; editar: o funcionário tem de estar no seu âmbito (workerInScope) e a delegação não muda
     if (!body.id && !canDel(u, row.delegation)) throw new HttpError(403, 'Só pode registar funcionários da sua delegação.');
@@ -839,7 +832,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
   async function deleteWorker(u, id) {
     return db.tx(async (t) => {
       const w = await workerInScope(t, u, id);
-      if (!isGestor(u) && w.delegation !== u.delegation) throw new HttpError(403, 'Só o gestor pode apagar funcionários de outra delegação.');
+      if (!isWide(u) && w.delegation !== u.delegation) throw new HttpError(403, 'Só o gestor pode apagar funcionários de outra delegação.');
       const n = (await t.get('SELECT COUNT(*) n FROM stays WHERE worker_id=?', [w.id])).n;
       if (n) throw new HttpError(409, `«${w.name}» tem ${n} registo${n === 1 ? '' : 's'} de alojamento e não pode ser apagado (o histórico dos alojamentos ficaria incompleto).`, { hasHistory: true });
       await t.run('DELETE FROM workers WHERE id=?', [w.id]);
@@ -855,7 +848,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const active = body?.active ? 1 : 0;
     return db.tx(async (t) => {
       const w = await workerInScope(t, u, id);
-      if (!isGestor(u) && w.delegation != null && w.delegation !== u.delegation) throw new HttpError(403, 'Só o gestor pode inativar funcionários de outra delegação.');
+      if (!isWide(u) && w.delegation != null && w.delegation !== u.delegation) throw new HttpError(403, 'Só o gestor pode inativar funcionários de outra delegação.');
       if ((w.active ?? 1) === active) throw new HttpError(422, active ? 'Este funcionário já está ativo.' : 'Este funcionário já está inativo.');
       let note = '';
       if (!active) {
@@ -1071,7 +1064,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const buf = Buffer.from(b64, 'base64');
     if (buf.length > 3.5 * 1024 * 1024) throw new HttpError(413, 'Ficheiro demasiado grande (máx. 3,5 MB).');
     const wb = await readWorkbook(buf);
-    const g = isGestor(u);
+    const g = isWide(u);
     const allHouses = await db.all('SELECT * FROM houses');
     const allWorkers = await db.all('SELECT * FROM workers');
     const mine = g ? null : new Set((await db.all('SELECT DISTINCT s.worker_id FROM stays s JOIN houses h ON h.id=s.house_id WHERE h.delegation=?', [u.delegation])).map((r) => r.worker_id));
@@ -1177,8 +1170,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (u.must_change && !['/api/auth/logout', '/api/auth/password'].includes(p)) throw new HttpError(403, 'Tem de escolher uma palavra-passe nova antes de continuar.', { mustChange: true });
     // administrativo: só leitura (também no servidor) — pode exportar Excel (GET) e mudar a sua palavra-passe; não vê o histórico de edições
     // diretor: só leitura, exceto as suas definições (limite e ocupação mínima); não exporta Excel (tem telefones)
+    if (u.role === 'administrativo' && p === '/api/audit') throw new HttpError(403, 'O seu perfil (administrativo) não tem acesso ao histórico de edições.');
     if (readOnly(u)) {
-      const label = isDiretor(u) ? 'diretor' : 'administrativo';
+      const label = 'diretor';
       const allowed = ['/api/auth/logout', '/api/auth/password', ...(isDiretor(u) ? ['/api/settings/diretor'] : [])];
       if (m !== 'GET' && !allowed.includes(p)) throw new HttpError(403, `O seu perfil (${label}) só permite visualizar.`);
       if (p === '/api/audit') throw new HttpError(403, `O seu perfil (${label}) não tem acesso ao histórico de edições.`);
@@ -1217,12 +1211,6 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (m === 'POST' && p === '/api/excel/importar') return send(res, 200, await excelImport(u, await readJson(req)));
     if (m === 'PUT' && p === '/api/houses') return send(res, 200, await saveHouse(u, await readJson(req)));
     if (m === 'POST' && /^\/api\/houses\/\d+\/delete$/.test(p)) { await deleteHouse(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }
-    if (m === 'PUT' && p === '/api/settings/auth-code') {
-      if (!isGestor(u)) throw new HttpError(403, 'Só o gestor pode mudar o código de autorização.');
-      try { await setAuthCode(db, (await readJson(req)).code); } catch (e) { throw new HttpError(422, e.message); }
-      await audit(db, u, { entity: 'settings', id: null, action: 'update', summary: 'Código de autorização do gestor alterado' });
-      return send(res, 200, { ok: true });
-    }
     const rp = /^\/api\/houses\/(\d+)\/(responsible|checkin)$/.exec(p);
     if (rp && m === 'PUT' && rp[2] === 'responsible') return send(res, 200, await setResponsible(u, rp[1], await readJson(req)));
     if (rp && m === 'POST' && rp[2] === 'checkin') { await readJson(req); return send(res, 200, await createCheckin(u, rp[1], `${(TRUST_PROXY && req.headers['x-forwarded-proto']) || (secureCookies ? 'https' : 'http')}://${req.headers.host}`)); }

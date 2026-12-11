@@ -25,9 +25,9 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 
 | Perfil | Vê | Pode |
 |---|---|---|
-| **Gestor** | Todas as delegações e o painel geral | Tudo: alterar, importar e exportar em todas. Gere os **utilizadores** e o código de autorização. |
-| **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação. Alterar casas já criadas pede o código do gestor. |
-| **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Só ver.** Pode exportar Excel e ver telefones. **Não** vê o histórico de edições, não importa e não altera nada. |
+| **Gestor** | Todas as delegações e o painel geral | Tudo: alterar, importar e exportar em todas. Gere os **utilizadores**. |
+| **Coordenador** | Só a sua delegação | Ver, alterar, importar e exportar só na sua delegação (sem código desde 11/12/2026). |
+| **Administrativo** | **Todas as delegações ou uma** (escolhe-se ao criar) | **Altera como o coordenador** (desde 11/12/2026): sem delegação, em todas; com delegação, só nessa. Importa e exporta Excel, vê telefones. **Não** vê o histórico de edições (só Confirmações) nem gere utilizadores. |
 | **Diretor** (27/11/2026, fase 1) | Todas as delegações, na **Visão do Diretor** | **Só consulta.** Dos funcionários vê só nome, profissão, entrada e quarto: sem telefones, empresa, motivos nem listas semanais (o servidor nem os envia). Só altera as suas definições: **limite de custo por pessoa** (vazio = sem limite) e **ocupação mínima** (50 % por omissão), com histórico. Não exporta Excel nem vê o histórico de edições. |
 | **Master** (30/11/2026) | Tudo | Tudo o que o gestor faz, mais as definições do Diretor. No menu, **«Ver como: Gestor / Diretor / Admin»** desenha a página como esse perfil a vê (para conferir); alterar dados só na visão Gestor. Só um master cria contas master ou tira esse perfil; ninguém muda o perfil da própria conta. |
 
@@ -48,7 +48,7 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
 - A caução continua com os campos atuais (valor e disponível sim/não).
 
 - Login com email e palavra-passe, sem MFA. O primeiro gestor é `gerencia@fonsat.pt`.
-- **Só leitura garantida no servidor:** o Administrativo recebe 403 em qualquer pedido que não seja de leitura, exceto sair e mudar a sua palavra-passe, e também em `/api/audit`. Na página, os botões de alteração ficam escondidos (`W()` / `RO()` em `public/app.js`).
+- **Só leitura garantida no servidor:** o Diretor recebe 403 em qualquer pedido que não seja de leitura, exceto sair e mudar a sua palavra-passe, e também em `/api/audit` (o Administrativo também não acede a `/api/audit`). Na página, os botões de alteração ficam escondidos (`W()` / `RO()` em `public/app.js`).
 - **Utilizadores** (menu, só o gestor): criar, editar e desativar.
   - Campos: nome, email, perfil e delegação.
   - **Desativar** em vez de apagar, para o histórico manter o nome.
@@ -61,15 +61,7 @@ Na aplicação diz-se sempre **«alojamento»** (masculino), nunca «casa»: «N
   - mudar a palavra-passe termina as outras sessões.
 - **Repor palavra-passe** (gestor, em Utilizadores → Editar): gera uma temporária nova (mostrada uma vez, com «Copiar email e palavra-passe»), obriga a escolher outra no próximo login, termina as sessões dessa pessoa e limpa as tentativas falhadas dela. **Não reativa** contas inativas. Não serve para a própria conta (`POST /api/users/:id/reset`).
 - **Mudar a própria palavra-passe:** botão de cadeado no cartão do utilizador (fundo do menu), para qualquer perfil (`POST /api/auth/password`).
-- **Código de autorização do gestor:** um código à parte, diferente do login, definido pelo gestor em «Definições».
-  - **Não há código por omissão.** Numa BD nova, nada que precise dele é autorizado até o gestor o definir. Só os dados de teste (`seed-demo`) gravam `fonsat1234`.
-  - Os **coordenadores** precisam dele para:
-    - **editar uma casa já criada** (valores como o aluguer, dados, inativar, apagar);
-    - **mudar o pino de sítio**;
-    - **corrigir ou apagar registos de entradas e saídas** (movimentos históricos).
-  - **Não** precisam dele para criar casas, pôr o primeiro pino, **confirmar** um pino no mesmo sítio, dar entrada, saída ou transferência, ou lançar despesas reais do mês.
-  - O **gestor nunca** precisa dele.
-  - Guardado em hash (scrypt), nunca em texto. É verificado no servidor, com limite de 8 tentativas por 15 minutos por utilizador (bloqueia mesmo que depois acerte), e fica no histórico («autorizado com o código do gestor»).
+- **Código de autorização do gestor: retirado (11/12/2026).** Coordenador e administrativo alteram sem código (editar e apagar alojamentos, mudar pinos, corrigir/apagar registos, quartos, património, investimentos, carências, Excel). A rota `/api/settings/auth-code` e o campo `authCodeSet` foram retirados; `requireAuthCode()` ficou como função vazia. O valor antigo em `settings.auth_code` fica na BD sem uso. O histórico continua a registar quem alterou.
 - Cada alteração fica no **histórico de edições**: quem, quando, e o valor antes e depois.
 - Mais tarde: permissões mais finas, por exemplo um coordenador só de leitura.
 

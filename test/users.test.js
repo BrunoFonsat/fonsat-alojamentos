@@ -58,12 +58,12 @@ test('utilizadores: palavra-passe temporária obriga a escolher uma nova antes d
   } finally { server.close(); }
 });
 
-test('administrativo: só leitura (todas as delegações ou uma); exporta Excel; vê telefones; sem histórico', async () => {
+test('administrativo: altera como o coordenador (todas as delegações ou a sua), sem código; exporta Excel; vê telefones; sem histórico de edições', async () => {
   const { server, login } = await boot();
   try {
     const g = await login('g@t.pt');
     const hA = (await g('PUT', '/api/houses', { name: 'Casa Ast', delegation: 'asturias' })).json.id;
-    await g('PUT', '/api/houses', { name: 'Casa Cat', delegation: 'catalunha' });
+    const hC = (await g('PUT', '/api/houses', { name: 'Casa Cat', delegation: 'catalunha' })).json.id;
     await g('PUT', '/api/workers', { name: 'Pessoa', phone: '+351 911', delegation: 'asturias' });
     const all = await newUser(g, login, { name: 'Adm Todas', email: 'adm1@t.pt', role: 'administrativo' });
     const one = await newUser(g, login, { name: 'Adm Cat', email: 'adm2@t.pt', role: 'administrativo', delegation: 'catalunha' });
@@ -71,20 +71,21 @@ test('administrativo: só leitura (todas as delegações ou uma); exporta Excel;
     assert.equal(d.houses.length, 2);
     assert.equal(d.workers[0].phone, '+351 911');
     assert.deepEqual((await one('GET', '/api/data')).json.houses.map((x) => x.name), ['Casa Cat']);
-    // nada de escrita, em nenhuma rota
-    for (const [m, p, b] of [['PUT', '/api/houses', { name: 'X', delegation: 'asturias' }], ['PUT', '/api/houses', { id: hA, name: 'Casa Ast', delegation: 'asturias', rent: 1 }],
-      ['POST', '/api/stays/enter', { house_id: hA, worker_id: 1, date: '2026-11-26', reason: 'x' }], ['PUT', '/api/workers', { name: 'Y' }],
-      ['PUT', '/api/adjustments', { house_id: hA, month: '2026-11', value: 1 }], ['POST', `/api/houses/${hA}/confirm-empty`, {}], ['PUT', `/api/houses/${hA}/position`, { lat: 43, lng: -5 }],
-      ['POST', '/api/excel/previsualizar', { file: '' }], ['POST', '/api/excel/importar', { file: '' }], ['DELETE', `/api/houses/${hA}`], ['PUT', '/api/settings/auth-code', { code: 'abcdefgh' }], ['GET', '/api/users']]) {
-      const r = await all(m, p, b);
-      assert.equal(r.status, 403, `${m} ${p}`);
-    }
-    assert.match((await all('PUT', '/api/houses', { name: 'X', delegation: 'asturias' })).json.error, /só permite visualizar/);
+    // altera sem código, em qualquer delegação (sem delegação atribuída)
+    assert.equal((await all('PUT', '/api/houses', { id: hA, name: 'Casa Ast', delegation: 'asturias', rent: 1 })).status, 200);
+    assert.equal((await all('PUT', '/api/houses', { name: 'Nova Porto', delegation: 'porto' })).status, 200);
+    assert.equal((await all('PUT', `/api/houses/${hA}/position`, { lat: 43, lng: -5 })).status, 200);
+    // com delegação: só a sua
+    assert.equal((await one('PUT', '/api/houses', { id: hC, name: 'Casa Cat', delegation: 'catalunha', rent: 2 })).status, 200);
+    assert.equal((await one('PUT', '/api/houses', { id: hA, name: 'Casa Ast', delegation: 'asturias', rent: 3 })).status, 403);
+    // continua sem gerir utilizadores nem ver o histórico de edições
+    assert.equal((await all('GET', '/api/users')).status, 403);
     assert.equal((await all('GET', '/api/audit')).status, 403);
     assert.equal((await all('GET', '/api/excel/exportar?delegacao=porto')).status, 200);
     assert.equal((await one('GET', '/api/excel/exportar?delegacao=asturias')).status, 403); // só a delegação que vê
     assert.equal((await one('GET', '/api/excel/exportar?delegacao=catalunha')).status, 200);
-    assert.equal((await g('GET', '/api/data')).json.houses.length, 2); // nada mudou
+    // o histórico regista quem alterou
+    assert.ok((await g('GET', `/api/audit?house=${hA}`)).json.some((x) => x.user_name === 'Adm Todas'));
   } finally { server.close(); }
 });
 
@@ -109,7 +110,7 @@ test('gestão de utilizadores: só o gestor; validações; desativar e mudar per
     assert.equal((await g('PUT', `/api/users/${coord.id}`, { role: 'administrativo', delegation: 'asturias' })).status, 200);
     assert.equal((await c('GET', '/api/data')).status, 401);
     const c2 = await login('c@t.pt');
-    assert.equal((await c2('PUT', '/api/houses', { name: 'Z' })).status, 403); // agora só leitura
+    assert.equal((await c2('PUT', '/api/houses', { name: 'Z' })).status, 200); // administrativo também altera (na sua delegação)
     // desativar: não entra mais
     assert.equal((await g('PUT', `/api/users/${coord.id}`, { active: 0 })).status, 200);
     assert.equal((await c2('GET', '/api/data')).status, 401);

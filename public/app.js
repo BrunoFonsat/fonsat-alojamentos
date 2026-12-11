@@ -74,9 +74,14 @@ const isGestor = () => role() === 'gestor';
 /** Diretor: Visão do Diretor, todas as delegações, só consulta (só grava as suas definições). */
 const isDir = () => role() === 'diretor';
 /** Administrativo e diretor: só leitura (o servidor também bloqueia). */
-const RO = () => role() === 'administrativo' || isDir();
+const RO = () => isDir(); // só o diretor é só leitura; o administrativo altera (11/12/2026)
+const isAdm = () => role() === 'administrativo';
 /** Vê todas as delegações: gestor, diretor, ou administrativo sem delegação. */
-const seesAll = () => isGestor() || (RO() && !user.delegation);
+const seesAll = () => isGestor() || ((isDir() || isAdm()) && !user.delegation);
+/** Altera em todas as delegações: gestor e administrativo sem delegação. */
+const isWide = () => isGestor() || (isAdm() && !user.delegation);
+/** O administrativo não vê o histórico de edições (só as confirmações). */
+const noAudit = () => RO() || isAdm();
 /** Controlo de alteração: escondido nos perfis só de leitura. */
 const W = (node) => (RO() ? null : node);
 const ROLE_LABEL = { gestor: 'Gestor', coordenador: 'Coordenador', administrativo: 'Administrativo', diretor: 'Diretor', master: 'Master' };
@@ -460,7 +465,7 @@ function houseForm(x, delegation, d) {
     capIn.readOnly = roomsIn.readOnly = rs.length > 0;
     if (rs.length) { capIn.value = rs.reduce((a, r) => a + (r.beds || 0), 0); roomsIn.value = rs.length; }
   });
-  const needCode = !!x && !isGestor();
+  const needCode = false; // o código do gestor deixou de existir
   const f = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(f));
@@ -482,7 +487,7 @@ function houseForm(x, delegation, d) {
   h('h3', 'Identificação'),
   field('Nome do piso *', h('input', { name: 'name', value: v('name'), required: true, maxlength: 120 }), 'Único. A importação de Excel reconhece o alojamento por este nome.'),
   field('Código', h('input', { name: 'code', value: v('code'), maxlength: 20, placeholder: 'ex.: AS-001' }), 'Opcional. Único.'),
-  isGestor() ? field('Delegação *', h('select', { name: 'delegation', required: true }, D.delegations.map(([k, l]) => h('option', { value: k, selected: v('delegation', delegation) === k }, l))))
+  isWide() ? field('Delegação *', h('select', { name: 'delegation', required: true }, D.delegations.map(([k, l]) => h('option', { value: k, selected: v('delegation', delegation) === k }, l))))
     : h('input', { type: 'hidden', name: 'delegation', value: v('delegation', user.delegation) }),
   field('Região (cidade)', h('input', { name: 'region', value: v('region'), list: 'regions', maxlength: 120, placeholder: 'ex.: Oviedo' })),
   field('Edifício', h('input', { name: 'building', value: v('building'), list: 'buildings', maxlength: 120, placeholder: 'ex.: C/ Vallés 6' }), 'Opcional. Andares do mesmo prédio: escreva o mesmo edifício — ficam num só pino no mapa.'),
@@ -676,7 +681,7 @@ function transferForm(st, x, d) {
 }
 function openStayEdit(st) {
   const box = msgBox();
-  const needCode = !isGestor();
+  const needCode = false;
   const d = dialog(`Corrigir registo de ${workerName(st.worker_id)}`, h('div'));
   const f = h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(f)); if (await act(() => api('PUT', '/api/stays', { id: st.id, house_id: st.house_id, worker_id: st.worker_id, ...b }), 'Registo corrigido.', box)) d.close(); } },
     field('Entrada', h('input', { name: 'start_date', type: 'date', value: st.start_date, required: true })),
@@ -723,7 +728,7 @@ function openWorker(w) {
     h('label', { class: 'chk full' }, h('input', { type: 'checkbox', name: 'own_housing', checked: !!w?.own_housing }), 'Alojamento próprio (não precisa de alojamento da empresa)'),
     field('Profissão', h('input', { name: 'profession', value: w?.profession ?? '', maxlength: 60, list: 'professions', placeholder: 'ex.: Encofrador' })),
     datalist('professions', [...new Set(D.workers.map((y) => y.profession).filter(Boolean))].sort()),
-    isGestor() ? field('Delegação', h('select', { name: 'delegation' }, h('option', { value: '', selected: w ? w.delegation == null : false }, '— Pendente (sem delegação) —'), D.delegations.map(([k, l]) => h('option', { value: k, selected: (w?.delegation ?? '') === k }, l))), 'Pendente: ainda sem alojamento. Ao dar entrada num alojamento, fica com a delegação do alojamento.') : null,
+    isWide() ? field('Delegação', h('select', { name: 'delegation' }, h('option', { value: '', selected: w ? w.delegation == null : false }, '— Pendente (sem delegação) —'), D.delegations.map(([k, l]) => h('option', { value: k, selected: (w?.delegation ?? '') === k }, l))), 'Pendente: ainda sem alojamento. Ao dar entrada num alojamento, fica com a delegação do alojamento.') : null,
     h('p', { class: 'help full' }, 'Guarde só o necessário (RGPD): nome e, se útil, telefone e obra.'),
     box, h('div', { class: 'acts' },
       h('span', { class: 'inl' },
@@ -1049,7 +1054,7 @@ function viewHouse(id) {
       h('div', h('h1', x.name), h('div', { class: 'sub' }, statusChip(x), h('span', [x.code, x.building ? `Edifício ${x.building}` : null, x.region, delLabel(x.delegation)].filter(Boolean).join(' · ')))),
       h('div', { class: 'acts' },
         url ? h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('pin'), 'Ver no mapa', icon('ext')) : null,
-        W(h('button', { class: 'btn', onclick: () => openHouseForm(x), title: isGestor() ? '' : 'Pede o código de autorização do gestor' }, icon(isGestor() ? 'edit' : 'lock'), 'Editar')))),
+        W(h('button', { class: 'btn', onclick: () => openHouseForm(x), title: '' }, icon('edit'), 'Editar')))),
     deductBanner(x),
     ...houseAlerts(x).map((a) => alert(a.level === 'bad' ? 'bad' : 'warn', a.text + '.')),
     h('div', { class: 'kpis' },
@@ -1353,7 +1358,7 @@ function locationBlock(x) {
   };
   const edit = () => {
     editing = true;
-    const hadPin = x.lat != null, needCode = hadPin && !isGestor();
+    const hadPin = x.lat != null, needCode = false;
     info.textContent = 'Arraste o pino ou clique no mapa no sítio certo.';
     if (marker) { marker.dragging.enable(); marker.on('dragend', () => { draft = marker.getLatLng(); }); }
     const code = needCode ? h('input', { type: 'password', autocomplete: 'off', placeholder: 'Código do gestor', 'aria-label': 'Código de autorização do gestor', class: 'code-in' }) : null;
@@ -1388,7 +1393,7 @@ function locationBlock(x) {
 }
 function roomsPanel(x) {
   const rooms = roomsOf(x.id);
-  const needCode = !isGestor();
+  const needCode = false;
   const box = msgBox();
   const code = () => box.parentElement?.querySelector('[name=room_code]')?.value ?? '';
   const send = async (fn, ok) => { if (needCode && !code()) { box.replaceChildren(alert('bad', 'Alterar quartos muda a lotação: escreva o código de autorização do gestor.')); return; } await act(fn, ok, box); };
@@ -1430,23 +1435,23 @@ function tabDataMain(x, c) {
       h('dt', 'Aluguer'), h('dd', eur(x.rent), x.rent_due_day ? h('span', { class: 'muted' }, ` · vence a dia ${x.rent_due_day}`) : null), h('dt', 'Despesas fixas'), h('dd', eur(x.fixed_expenses)),
       h('dt', 'Lotação'), h('dd', `${x.capacity ?? '—'} camas${x.rooms != null ? ` · ${x.rooms} quartos` : ''}${roomsOf(x.id).length ? ' (soma dos quartos)' : ''}`),
       x.notes ? [h('dt', 'Notas'), h('dd', x.notes)] : null),
-    W(h('div', { class: 'sp' }, h('button', { class: 'btn', onclick: () => openHouseForm(x) }, icon(isGestor() ? 'edit' : 'lock'), 'Editar dados'))));
+    W(h('div', { class: 'sp' }, h('button', { class: 'btn', onclick: () => openHouseForm(x) }, icon('edit'), 'Editar dados'))));
 }
 function tabHistory(x) {
   const history = D.stays.filter((st) => st.house_id === x.id);
   const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
-  if (!RO()) mounts.push(async () => box.replaceChildren(await auditTable({ house: x.id })));
+  if (!noAudit()) mounts.push(async () => box.replaceChildren(await auditTable({ house: x.id })));
   return h('div',
     h('section', { class: 'panel' }, h('h2', 'Entradas e saídas'),
       history.length ? table(['Funcionário', 'Entrada', 'Motivo', 'Saída', 'Motivo', ''], history.map((st) => h('tr', { class: isCurrent(st) ? '' : 'off' },
         td(workerName(st.worker_id)), td(dateLabel(st.start_date)), td(st.entry_reason), td(dateLabel(st.end_date)), td(st.exit_reason || '—'),
         h('td', { class: 'acts' }, W(h('button', { class: 'btn sm ghost', onclick: () => openStayEdit(st) }, 'Corrigir')))))) : h('p', { class: 'muted' }, 'Sem registos.')),
-    RO() ? null : h('section', { class: 'panel' }, h('h2', 'Edições'), box));
+    noAudit() ? null : h('section', { class: 'panel' }, h('h2', 'Edições'), box));
 }
 
 // ---------- correções informadas pelos responsáveis ----------
 function viewCorrections() {
-  if (RO()) return alert('bad', 'O seu perfil (administrativo) só permite visualizar.');
+  if (RO()) return alert('bad', 'O seu perfil só permite visualizar.');
   const pend = pendingReviews();
   const done = (D.checkins ?? []).filter((c) => ['aplicado', 'arquivado'].includes(c.status) && c.applied_at && house(c.house_id)).sort((a, b) => b.applied_at.localeCompare(a.applied_at)).slice(0, 40);
   return h('div',
@@ -1589,7 +1594,7 @@ function openExcelImport(del) {
       h('p', { class: 'help' }, 'Descarregue o modelo (ou exporte os dados) e use-o como base, sem mudar os nomes das folhas nem das colunas.'));
     const ok = P.counts.houses.create + P.counts.houses.fill + P.counts.workers.create + P.counts.workers.fill;
     const bad = P.counts.houses.error + P.counts.workers.error + P.counts.workers.doubt;
-    const code = P.needAuth ? h('input', { type: 'password', autocomplete: 'off', placeholder: 'Código do gestor', 'aria-label': 'Código de autorização do gestor', class: 'code-in' }) : null;
+    const code = false ? h('input', { type: 'password', autocomplete: 'off', placeholder: 'Código do gestor', 'aria-label': 'Código de autorização do gestor', class: 'code-in' }) : null;
     const res = h('div');
     return h('div',
       h('p', { class: 'help' }, `Ficheiro: ${fileName}. Nada foi gravado ainda.`),
@@ -1598,10 +1603,10 @@ function openExcelImport(del) {
       sheetBlock('Funcionários', P.workers, P.counts.workers, P.missing.workers),
       h('section', { class: 'panel' },
         bad ? alert('warn', `${bad} linha${bad === 1 ? '' : 's'} com erro ou possível duplicado fica${bad === 1 ? '' : 'm'} de fora. Corrija no Excel e volte a importar.`) : null,
-        P.needAuth ? h('p', { class: 'help' }, icon('lock'), ' Preencher alojamentos que já existem pede o código de autorização do gestor: ', code) : null,
+        false ? h('p', { class: 'help' }, icon('lock'), ' Preencher alojamentos que já existem pede o código de autorização do gestor: ', code) : null,
         h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: preview }, 'Verificar de novo'),
           h('button', { class: 'btn pri', disabled: !ok, onclick: async (e) => {
-            if (P.needAuth && !code.value) { res.replaceChildren(alert('bad', 'Escreva o código de autorização do gestor.')); return; }
+            if (false) { res.replaceChildren(alert('bad', 'Escreva o código de autorização do gestor.')); return; }
             e.target.disabled = true;
             try {
               const r = await api('POST', '/api/excel/importar', { file, delegation: del, auth_code: code?.value ?? '' });
@@ -1630,11 +1635,11 @@ async function auditTable(params = {}) {
   } catch (e) { return alert('bad', e.message); }
 }
 function viewAudit() {
-  const tab = RO() ? 'confirmacoes' : mem.histTab === 'confirmacoes' ? 'confirmacoes' : 'edicoes';
+  const tab = noAudit() ? 'confirmacoes' : mem.histTab === 'confirmacoes' ? 'confirmacoes' : 'edicoes';
   const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   mounts.push(async () => { try { box.replaceChildren(tab === 'edicoes' ? await auditTable() : confirmTable(await api('GET', '/api/checkins/historico'))); } catch (e) { box.replaceChildren(alert('bad', e.message)); } });
   return h('div', h('div', { class: 'head' }, h('div', h('h1', 'Histórico'), h('div', { class: 'sub' }, tab === 'edicoes' ? 'Todas as alterações: quem fez, quando e o que mudou (últimas 300).' : 'Listas semanais respondidas pelos responsáveis e o que foi decidido.'))),
-    RO() ? null : h('div', { class: 'tabs', role: 'tablist' }, [['edicoes', 'Edições'], ['confirmacoes', 'Confirmações']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.histTab = k; remember(); render(); } }, l))),
+    noAudit() ? null : h('div', { class: 'tabs', role: 'tablist' }, [['edicoes', 'Edições'], ['confirmacoes', 'Confirmações']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { mem.histTab = k; remember(); render(); } }, l))),
     box);
 }
 const CONF_ST = { respondido: ['warn', 'Por decidir'], aplicado: ['s-ok', 'Aplicada'], arquivado: ['', 'Recusada / sem alterações'] };
@@ -1663,21 +1668,8 @@ function confirmTable(rows) {
 
 // ---------- definições (gestor) ----------
 function viewSettings() {
-  if (!isGestor()) return alert('bad', 'Só o gestor tem acesso às definições.');
-  const box = h('div');
-  const f = h('form', { class: 'form', onsubmit: async (e) => {
-    e.preventDefault(); const b = Object.fromEntries(new FormData(f));
-    if (b.code !== b.code2) { box.replaceChildren(alert('bad', 'Os dois códigos não são iguais.')); return; }
-    if (await act(() => api('PUT', '/api/settings/auth-code', { code: b.code }), 'Código de autorização alterado.', box)) f.reset();
-  } },
-  field('Novo código', h('input', { name: 'code', type: 'password', autocomplete: 'new-password', minlength: 6, required: true }), 'Pelo menos 6 caracteres.'),
-  field('Repetir o novo código', h('input', { name: 'code2', type: 'password', autocomplete: 'new-password', minlength: 6, required: true })),
-  box, h('div', { class: 'acts' }, h('span'), h('button', { class: 'btn pri', type: 'submit' }, 'Guardar código')));
   return h('div', h('div', { class: 'head' }, h('div', h('h1', 'Definições'))),
-    h('section', { class: 'panel' }, h('h2', h('span', icon('lock'), ' Código de autorização do gestor')),
-      D.authCodeSet ? null : alert('warn', 'Ainda não há código definido: os coordenadores não conseguem editar alojamentos, mudar pinos nem corrigir registos até o definir.'),
-      h('p', { class: 'help' }, 'Os coordenadores escrevem este código para editar um alojamento já criado (valores, inativar, apagar), mudar a localização ou corrigir/apagar registos de entradas e saídas. Criar alojamentos, dar entradas, saídas e transferências e lançar despesas do mês não pede código. O gestor nunca precisa dele.'),
-      f));
+    h('section', { class: 'panel' }, h('p', { class: 'muted' }, 'Não há definições a alterar. O código de autorização do gestor foi retirado: coordenadores e administrativos alteram sem código, e o histórico regista quem fez cada alteração.')));
 }
 
 // ---------- palavra-passe nova (obrigatória depois de uma temporária) ----------
@@ -1720,9 +1712,9 @@ function viewUsers() {
     h('div', { class: 'head' }, h('div', h('h1', 'Utilizadores'), h('div', { class: 'sub' }, 'Quem entra na aplicação e o que pode fazer')),
       h('button', { class: 'btn pri', onclick: () => openUser(null, load) }, icon('plus'), 'Novo utilizador')),
     h('section', { class: 'panel' }, h('dl', { class: 'facts' },
-      h('dt', 'Gestor'), h('dd', 'Tudo, em todas as delegações. Gere os utilizadores e o código de autorização.'),
-      h('dt', 'Coordenador'), h('dd', 'Vê e altera só a sua delegação (alterar alojamentos já criados pede o código do gestor).'),
-      h('dt', 'Administrativo'), h('dd', 'Só vê: todas as delegações ou uma. Pode exportar Excel e ver telefones; não vê o histórico de edições.'))),
+      h('dt', 'Gestor'), h('dd', 'Tudo, em todas as delegações. Gere os utilizadores.'),
+      h('dt', 'Coordenador'), h('dd', 'Vê e altera só a sua delegação.'),
+      h('dt', 'Administrativo'), h('dd', 'Vê e altera todas as delegações ou só uma. Pode exportar Excel e ver telefones; não vê o histórico de edições.'))),
     h('section', { class: 'panel' }, box));
 }
 /** Mostra (uma única vez) a palavra-passe temporária para enviar à pessoa. */
@@ -1761,7 +1753,7 @@ function openUser(x, done) {
     del.replaceChildren(...(r === 'administrativo' ? [h('option', { value: '' }, 'Todas as delegações')] : all ? [h('option', { value: '' }, `Todas (${ROLE_LABEL[r].toLowerCase()})`)] : []),
       ...(all ? [] : D.delegations.map(([k, l]) => h('option', { value: k, selected: cur === k }, l))));
     del.disabled = all;
-    delHelp.textContent = r === 'coordenador' ? 'Obrigatória: vê e altera só esta delegação.' : r === 'administrativo' ? 'Só leitura: todas as delegações ou só uma.'
+    delHelp.textContent = r === 'coordenador' ? 'Obrigatória: vê e altera só esta delegação.' : r === 'administrativo' ? 'Vê e altera todas as delegações ou só uma.'
       : r === 'diretor' ? 'Só consulta, todas as delegações: Visão do Diretor. Dos funcionários vê só nome, profissão, entrada e quarto (sem telefones).' : 'O gestor vê sempre todas.';
   };
   syncDel(true);
@@ -1794,10 +1786,10 @@ function openUser(x, done) {
 }
 
 // ---------- património, investimentos e carências (separadores da ficha) ----------
-// Gestor e coordenador (na sua delegação) registam; corrigir, transferir, abater e anular pedem ao coordenador o código do gestor.
-const canEditH = (x) => !RO() && (isGestor() || user.delegation === x.delegation);
+// Gestor, administrativo e coordenador (na sua delegação) registam, corrigem, transferem, abatem e anulam (sem código desde 11/12/2026).
+const canEditH = (x) => !RO() && (isWide() || user.delegation === x.delegation);
 const histList = (hist) => (hist?.length ? h('ul', { class: 'hist' }, hist.map((r) => h('li', `${dateLabel(r.at.slice(0, 10))} · ${r.text} · ${r.by}`))) : null);
-const codeField = () => (isGestor() ? null : h('label', { class: 'f full code' }, h('span', icon('lock'), ' Código de autorização do gestor *'), h('input', { name: 'auth_code', type: 'password', autocomplete: 'off', required: true })));
+const codeField = () => null; // o código do gestor deixou de existir
 /** Janela com formulário que grava na API; fecha ao gravar. */
 function apiForm(title, fields, submit, okText, label = 'Guardar') {
   const box = msgBox();
@@ -1815,7 +1807,7 @@ function tabAssets(x) {
     td(a.owner === 'fonsat' ? (a.unit_value == null ? h('span', { class: 'warn-t' }, 'por preencher') : eur(a.unit_value)) : '—', true),
     td(a.owner === 'fonsat' && a.unit_value != null ? eur(a.qty * a.unit_value, 0) : '—', true), td(a.condition), h('td', { class: 'wrap' }, a.notes || '—'),
     h('td', { class: 'acts' }, a.status === 'ativo' && ed ? h('span', { class: 'inl' },
-      h('button', { class: 'btn sm', onclick: () => openTransferAsset(x, a) }, isGestor() ? null : icon('lock'), 'Transferir'),
+      h('button', { class: 'btn sm', onclick: () => openTransferAsset(x, a) }, 'Transferir'),
       h('button', { class: 'btn sm', onclick: () => openAsset(x, a) }, 'Corrigir'),
       a.owner === 'fonsat' ? h('button', { class: 'btn sm dng', onclick: () => openWriteOff(x, a) }, 'Abater') : null) : a.status !== 'ativo' ? chip('', a.status === 'abatido' ? 'Abatido' : 'Transferido') : null));
   return h('div',
@@ -2341,7 +2333,7 @@ function side(route) {
       link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), isDir() ? null : link('historico', 'Histórico', 'clock'),
       RO() ? null : (() => { const n = pendingReviews().length; const a = link('correcoes', 'Correções', 'list'); if (n) a.append(h('span', { class: 'navbadge', title: `${n} por aplicar` }, String(n))); return a; })(),
       isGestor() ? link('utilizadores', 'Utilizadores', 'users') : null,
-      isGestor() ? link('definicoes', 'Definições', 'gear') : null),
+      null),
     h('div', { class: 'foot' },
       isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
       h('div', { class: 'theme' }, h('span', { class: 'lbl' }, 'Tema'), seg([['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'auto']], pref, (v) => window.setTheme(v), 'icons')),

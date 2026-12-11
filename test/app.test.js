@@ -196,46 +196,22 @@ test('mapa: coordenadas do link, pesquisa pela morada (serviço simulado), pino 
   } finally { server.close(); geo.close(); delete process.env.ALOJ_GEOCODER_URL; }
 });
 
-test('código de autorização: coordenador edita/inativa/apaga/muda pino só com o código; cria sem código; gestor nunca precisa', async () => {
-  const { server, client, db } = await boot();
+test('sem código do gestor: coordenador edita, inativa, muda pino e apaga na sua delegação; fora dela não', async () => {
+  const { server, client } = await boot();
   try {
     const g = client(); await g.login('gestor@t.pt');
     const a = client(); await a.login('ast@t.pt');
-    // criar: coordenador sem código
     const id = (await a('PUT', '/api/houses', { name: 'Nova', capacity: 3 })).json.id;
-    assert.ok(id);
     const edit = (c, extra) => c('PUT', '/api/houses', { id, name: 'Nova', delegation: 'asturias', capacity: 4, ...extra });
-    // BD nova: não há código por omissão — nem o de teste serve até o gestor o definir
-    assert.equal((await g('GET', '/api/data')).json.authCodeSet, false);
-    const r0 = await edit(a, { auth_code: 'fonsat1234' });
-    assert.equal(r0.status, 403); assert.match(r0.json.error, /ainda não o definiu/);
-    assert.equal((await g('PUT', '/api/settings/auth-code', { code: 'fonsat1234' })).status, 200);
-    assert.equal((await g('GET', '/api/data')).json.authCodeSet, true);
-    // guardado em hash, nunca em texto
-    const stored = (await db.get("SELECT value FROM settings WHERE key='auth_code'")).value;
-    assert.ok(!stored.includes('fonsat1234') && stored.length > 40);
-    // editar valores / inativar: precisa do código
-    let r = await edit(a, {});
-    assert.equal(r.status, 403); assert.equal(r.json.needAuth, true);
-    assert.equal((await edit(a, { auth_code: 'errado' })).status, 403);
-    assert.equal((await edit(a, { auth_code: 'fonsat1234', active: 0 })).status, 200);
+    assert.equal((await edit(a, { active: 0 })).status, 200);
     const au = (await g('GET', `/api/audit?house=${id}`)).json.find((x) => x.action === 'update');
-    assert.match(au.summary, /inativada.*autorizado com o código do gestor/);
-    // gestor edita sem código
-    assert.equal((await edit(g, { active: 1 })).status, 200);
-    // pino: o primeiro é livre; mudar pede código
+    assert.match(au.summary, /inativada/); assert.doesNotMatch(au.summary, /código/);
     assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.3, lng: -5.8 })).status, 200);
-    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.4, lng: -5.8 })).status, 403);
-    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.4, lng: -5.8, auth_code: 'fonsat1234' })).status, 200);
-    assert.equal((await g('PUT', `/api/houses/${id}/position`, { lat: 43.5, lng: -5.8 })).status, 200);
-    // gestor muda o código; o antigo deixa de servir; coordenador não pode mudar o código
-    assert.equal((await a('PUT', '/api/settings/auth-code', { code: 'qualquer1' })).status, 403);
-    assert.equal((await g('PUT', '/api/settings/auth-code', { code: '123' })).status, 422);
-    assert.equal((await g('PUT', '/api/settings/auth-code', { code: 'novo-codigo' })).status, 200);
-    assert.equal((await edit(a, { auth_code: 'fonsat1234' })).status, 403);
-    // apagar: sem código não; com o código novo sim
-    assert.equal((await a('DELETE', `/api/houses/${id}`)).status, 403);
-    assert.equal((await a('POST', `/api/houses/${id}/delete`, { auth_code: 'novo-codigo' })).status, 200);
+    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.4, lng: -5.8 })).status, 200);
+    // outra delegação continua fechada
+    const c = client(); await c.login('cat@t.pt');
+    assert.equal((await edit(c, {})).status, 403);
+    assert.equal((await a('POST', `/api/houses/${id}/delete`, {})).status, 200);
   } finally { server.close(); }
 });
 
@@ -248,26 +224,11 @@ test('dados de teste: criam-se numa BD vazia e recusam BD com dados (sem --reset
   assert.match(execFileSync(process.execPath, ['scripts/seed-demo.js', '--reset'], { env, encoding: 'utf8' }), /13 casas/);
 });
 
-test('código: tentativas erradas limitadas (8 em 15 min), mesmo acertando depois', async () => {
+test('movimentos: entradas, saídas, transferências, despesas, correções e apagar registos sem código', async () => {
   const { server, client } = await boot();
   try {
     const g = client(); await g.login('gestor@t.pt');
     const a = client(); await a.login('ast@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
-    const id = (await a('PUT', '/api/houses', { name: 'Limite' })).json.id;
-    const edit = (code) => a('PUT', '/api/houses', { id, name: 'Limite', delegation: 'asturias', auth_code: code });
-    for (let i = 0; i < 8; i++) assert.equal((await edit(`errado-${i}`)).status, 403);
-    assert.equal((await edit('codigo-certo')).status, 429); // bloqueado: o código certo também não passa
-    assert.equal((await g('PUT', '/api/houses', { id, name: 'Limite', delegation: 'asturias', rent: 1 })).status, 200); // gestor não é afetado
-  } finally { server.close(); }
-});
-
-test('movimentos: entradas, saídas, transferências e despesas sem código; correções e apagar registos com código', async () => {
-  const { server, client } = await boot();
-  try {
-    const g = client(); await g.login('gestor@t.pt');
-    const a = client(); await a.login('ast@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
     const h1 = (await a('PUT', '/api/houses', { name: 'M1', capacity: 2 })).json.id;
     const h2 = (await a('PUT', '/api/houses', { name: 'M2', capacity: 2 })).json.id;
     // sem código
@@ -275,30 +236,26 @@ test('movimentos: entradas, saídas, transferências e despesas sem código; cor
     assert.equal(s.status, 200);
     assert.equal((await a('POST', '/api/stays/leave', { stay_id: s.json.id, date: '2026-02-01', reason: 'Transferência', to_house_id: h2 })).status, 200);
     assert.equal((await a('PUT', '/api/adjustments', { house_id: h1, month: '2026-01', value: 300 })).status, 200);
-    // correção de um registo: código
+    // correção de um registo: sem código (desde 11/12/2026)
     const fix = { id: s.json.id, house_id: h1, worker_id: s.json.worker_id, start_date: '2026-01-11', entry_reason: 'Início de obra', end_date: '2026-01-31', exit_reason: 'Transferência' };
-    const r = await a('PUT', '/api/stays', fix);
-    assert.equal(r.status, 403); assert.equal(r.json.needAuth, true);
-    assert.equal((await a('PUT', '/api/stays', { ...fix, auth_code: 'errado' })).status, 403);
-    assert.equal((await a('PUT', '/api/stays', { ...fix, auth_code: 'codigo-certo' })).status, 200);
-    assert.equal((await g('PUT', '/api/stays', { ...fix, start_date: '2026-01-10' })).status, 200); // gestor sem código
+    assert.equal((await a('PUT', '/api/stays', fix)).status, 200);
+    assert.equal((await g('PUT', '/api/stays', { ...fix, start_date: '2026-01-10' })).status, 200);
     const au = (await g('GET', `/api/audit?house=${h1}`)).json;
-    assert.ok(au.some((x) => /corrigido \(autorizado com o código do gestor\)/.test(x.summary)));
-    // apagar registo: código (DELETE sem corpo é recusado ao coordenador; POST …/delete com código passa)
-    assert.equal((await a('DELETE', `/api/stays/${s.json.id}`)).status, 403);
-    assert.equal((await a('POST', `/api/stays/${s.json.id}/delete`, { auth_code: 'codigo-certo' })).status, 200);
+    assert.ok(au.some((x) => /corrigido/.test(x.summary)));
+    // apagar registo: sem código
+    assert.equal((await a('POST', `/api/stays/${s.json.id}/delete`, {})).status, 200);
     // funcionário com histórico não se apaga
     const d = (await g('GET', '/api/data')).json;
     const w = d.workers.find((x) => x.name === 'Teste Um');
     const dw = await g('DELETE', `/api/workers/${w.id}`);
     assert.equal(dw.status, 409); assert.equal(dw.json.hasHistory, true);
-    // casa sem histórico apaga-se (coordenador com código); com histórico, nem com código
+    // casa sem histórico apaga-se; com histórico, não
     const h3 = (await a('PUT', '/api/houses', { name: 'Sem histórico' })).json.id;
-    assert.equal((await a('POST', `/api/houses/${h3}/delete`, { auth_code: 'codigo-certo' })).status, 200);
-    const dh = await a('POST', `/api/houses/${h2}/delete`, { auth_code: 'codigo-certo' });
+    assert.equal((await a('POST', `/api/houses/${h3}/delete`, {})).status, 200);
+    const dh = await a('POST', `/api/houses/${h2}/delete`, {});
     assert.equal(dh.status, 409); assert.match(dh.json.error, /Alojamento ativo/);
-    // inativar continua possível (com código)
-    assert.equal((await a('PUT', '/api/houses', { id: h2, name: 'M2', delegation: 'asturias', capacity: 2, active: 0, auth_code: 'codigo-certo' })).status, 200);
+    // inativar continua possível
+    assert.equal((await a('PUT', '/api/houses', { id: h2, name: 'M2', delegation: 'asturias', capacity: 2, active: 0 })).status, 200);
   } finally { server.close(); }
 });
 
@@ -315,7 +272,6 @@ test('pinos: coordenadas mantidas sem mudança de morada; pino manual nunca subs
   try {
     const g = client(); await g.login('gestor@t.pt');
     const a = client(); await a.login('ast@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
     const get = async (id) => (await g('GET', '/api/data')).json.houses.find((x) => x.id === id);
     const id = (await a('PUT', '/api/houses', { name: 'P1', address: 'Rua A 1' })).json.id;
     await a('POST', `/api/houses/${id}/geocode`);
@@ -326,7 +282,7 @@ test('pinos: coordenadas mantidas sem mudança de morada; pino manual nunca subs
     assert.equal((await g('POST', `/api/houses/${id}/geocode`)).json.lat, 43.1); // já tem pino: não volta a pesquisar
     assert.equal(queries.length, 1);
     // pino à mão (coordenador, já havia pino → código)
-    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.15, lng: -5.15, auth_code: 'codigo-certo' })).status, 200);
+    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.15, lng: -5.15 })).status, 200);
     // mudar a morada: o pino manual fica onde está, marcado «por confirmar»; a pesquisa não o substitui
     await g('PUT', '/api/houses', { id, name: 'P1', delegation: 'asturias', address: 'Rua B 2' });
     let x = await get(id);
@@ -345,7 +301,7 @@ test('pinos: coordenadas mantidas sem mudança de morada; pino manual nunca subs
     assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.15, lng: -5.15 })).status, 200);
     assert.equal((await get(id)).geo_review, 0);
     assert.ok((await g('GET', `/api/audit?house=${id}`)).json.some((y) => /confirmada/.test(y.summary)));
-    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.3, lng: -5.3 })).status, 403);
+    assert.equal((await a('PUT', `/api/houses/${id}/position`, { lat: 43.3, lng: -5.3 })).status, 200); // mudar de sítio: sem código
   } finally { server.close(); geo.close(); delete process.env.ALOJ_GEOCODER_URL; }
 });
 
@@ -515,12 +471,11 @@ test('edifício: andares com o mesmo edifício partilham a localização (mudar 
   } finally { server.close(); }
 });
 
-test('edifício e código: coordenador não move o edifício sem código, nem através de um andar novo sem pino; histórico em cada andar', async () => {
+test('edifício: mover o pino a partir de um andar move todos os andares; histórico em cada andar', async () => {
   const { server, client } = await boot();
   try {
     const g = client(); await g.login('gestor@t.pt');
     const a = client(); await a.login('ast@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
     const f1 = (await a('PUT', '/api/houses', { name: 'E 1º', building: 'Ed. Teste' })).json.id;
     // primeiro pino do edifício: livre
     assert.equal((await a('PUT', `/api/houses/${f1}/position`, { lat: 43.1, lng: -5.1 })).status, 200);
@@ -535,20 +490,16 @@ test('edifício e código: coordenador não move o edifício sem código, nem at
     await g('PUT', '/api/houses', { id: f3, name: 'E 3º', delegation: 'asturias', building: 'Ed. Teste' }); // passa a andar do edifício
     hs = (await g('GET', '/api/data')).json.houses;
     assert.equal(hs.find((x) => x.id === f3).lat, 43.1); // herdou o pino ao entrar no edifício
-    const r = await a('PUT', `/api/houses/${f3}/position`, { lat: 43.5, lng: -5.5 });
-    assert.equal(r.status, 403); assert.equal(r.json.needAuth, true); assert.match(r.json.error, /edifício «Ed\. Teste»/);
-    // confirmar no mesmo sítio: sem código
+    // confirmar no mesmo sítio
     assert.equal((await a('PUT', `/api/houses/${f3}/position`, { lat: 43.1, lng: -5.1 })).status, 200);
-    // com código: move os três andares e cada um fica com o seu registo no histórico
-    assert.equal((await a('PUT', `/api/houses/${f3}/position`, { lat: 43.5, lng: -5.5, auth_code: 'codigo-certo' })).status, 200);
+    // mover a partir de um andar (sem código): move os três andares e cada um fica com o seu registo no histórico
+    assert.equal((await a('PUT', `/api/houses/${f3}/position`, { lat: 43.5, lng: -5.5 })).status, 200);
     hs = (await g('GET', '/api/data')).json.houses;
     for (const id of [f1, f2, f3]) assert.deepEqual([hs.find((x) => x.id === id).lat, hs.find((x) => x.id === id).lng], [43.5, -5.5]);
     for (const id of [f1, f2]) {
       const au = (await g('GET', `/api/audit?house=${id}`)).json;
-      assert.ok(au.some((x) => /alterada \(edifício «Ed\. Teste», alterado a partir de «E 3º»\) \(autorizado com o código do gestor\)/.test(x.summary)), `histórico do andar ${id}`);
+      assert.ok(au.some((x) => /alterada \(edifício «Ed\. Teste», alterado a partir de «E 3º»\)/.test(x.summary)), `histórico do andar ${id}`);
     }
-    // apagar o pino do edifício também pede código
-    assert.equal((await a('PUT', `/api/houses/${f1}/position`, { lat: null, lng: null })).status, 403);
   } finally { server.close(); }
 });
 
@@ -634,18 +585,15 @@ test('alojamento próprio: marca-se no funcionário; dar entrada num alojamento 
   } finally { server.close(); }
 });
 
-test('quartos: lotação = soma das camas; criar/alterar pede código ao coordenador; entrada e mudança de quarto sem código; não se apaga com histórico', async () => {
+test('quartos: lotação = soma das camas; coordenador cria e altera sem código; não se apaga com histórico', async () => {
   const { server, client } = await boot();
   try {
     const g = client(); await g.login('gestor@t.pt');
     const a = client(); await a.login('ast@t.pt');
-    await g('PUT', '/api/settings/auth-code', { code: 'codigo-certo' });
     const h = (await a('PUT', '/api/houses', { name: 'Hotel Q', capacity: 99 })).json.id;
     const cap = async () => (await g('GET', '/api/data')).json.houses.find((x) => x.id === h);
-    // coordenador: quartos mudam a lotação → código
-    let r = await a('PUT', '/api/rooms', { house_id: h, name: 'Habitación 1', beds: 3 });
-    assert.equal(r.status, 403); assert.equal(r.json.needAuth, true);
-    assert.equal((await a('PUT', '/api/rooms', { house_id: h, name: 'Habitación 1', beds: 3, auth_code: 'codigo-certo' })).status, 200);
+    // coordenador: cria quartos sem código
+    assert.equal((await a('PUT', '/api/rooms', { house_id: h, name: 'Habitación 1', beds: 3 })).status, 200);
     assert.equal((await g('POST', '/api/rooms/bulk', { house_id: h, prefix: 'Habitación', from: 1, to: 3, beds: 2 })).json.created, 2); // a 1 já existia
     assert.deepEqual([(await cap()).capacity, (await cap()).rooms], [7, 3]); // 3 + 2 + 2
     assert.equal((await g('PUT', '/api/rooms', { house_id: h, name: 'habitación 2', beds: 1 })).status, 422); // nome repetido
@@ -663,12 +611,10 @@ test('quartos: lotação = soma das camas; criar/alterar pede código ao coorden
     assert.equal((await a('POST', `/api/stays/${s1.id}/room`, { room_id: r2.id })).status, 200);
     assert.equal((await g('GET', '/api/data')).json.stays.find((x) => x.id === s1.id).room_id, r2.id);
     assert.ok((await g('GET', `/api/audit?house=${h}`)).json.some((x) => /«Habitación 1» → «Habitación 2»/.test(x.summary)));
-    // apagar quarto com histórico: não; sem histórico: com código
+    // apagar quarto com histórico: não; sem histórico: sim (sem código)
     assert.equal((await g('POST', `/api/rooms/${r2.id}/delete`, {})).status, 409);
-    assert.equal((await a('POST', `/api/rooms/${r1.id}/delete`, {})).status, 403); // r1 já não tem registos (a mudança fica no histórico): só pede o código
     const r3 = rooms.find((x) => x.name === 'Habitación 3');
-    assert.equal((await a('POST', `/api/rooms/${r3.id}/delete`, {})).status, 403);
-    assert.equal((await a('POST', `/api/rooms/${r3.id}/delete`, { auth_code: 'codigo-certo' })).status, 200);
+    assert.equal((await a('POST', `/api/rooms/${r3.id}/delete`, {})).status, 200);
     assert.equal((await cap()).capacity, 5);
     // outra delegação não mexe
     const c = client(); await c.login('cat@t.pt');

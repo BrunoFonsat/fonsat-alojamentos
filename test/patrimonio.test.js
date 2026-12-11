@@ -1,5 +1,5 @@
-// Património, investimentos e carências: gestor e coordenador registam; corrigir/transferir/abater/anular pede o código ao coordenador;
-// o diretor e o administrativo só veem; nada se apaga (histórico).
+// Património, investimentos e carências: gestor, administrativo e coordenador registam, corrigem, transferem, abatem e anulam (sem código);
+// o diretor só vê; nada se apaga (histórico).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,17 +8,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDb } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
-import { upsertUser, setAuthCode } from '../src/server/auth.js';
+import { upsertUser } from '../src/server/auth.js';
 
 process.env.ALOJ_LOGIN_MAX = '1000';
-const PW = 'Teste-Aloj-2026!', CODE = 'codigo-teste-1';
+const PW = 'Teste-Aloj-2026!';
 async function boot() {
   const db = await openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aloj-p-')), 't.sqlite'));
   await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'gestor' });
   await upsertUser(db, { email: 'c@t.pt', name: 'Coord', password: PW, role: 'coordenador', delegation: 'asturias' });
   await upsertUser(db, { email: 'd@t.pt', name: 'Diretor', password: PW, role: 'diretor' });
   await upsertUser(db, { email: 'a@t.pt', name: 'Admin', password: PW, role: 'administrativo' });
-  await setAuthCode(db, CODE);
   const server = http.createServer(createApp(db)); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const login = async (email) => {
@@ -33,7 +32,7 @@ async function boot() {
 }
 const ASSET = { name: 'Cama individual', category: 'Camas', qty: 4, unit_value: '120,50', acquired: '2026-03-15', condition: 'Novo', owner: 'fonsat', notes: '' };
 
-test('património: registar, corrigir, transferir parte e abater; coordenador precisa do código para corrigir', async () => {
+test('património: registar, corrigir, transferir parte e abater; coordenador e administrativo sem código', async () => {
   const { server, login } = await boot();
   try {
     const g = await login('g@t.pt'), c = await login('c@t.pt'), d = await login('d@t.pt'), a = await login('a@t.pt');
@@ -47,22 +46,21 @@ test('património: registar, corrigir, transferir parte e abater; coordenador pr
     assert.equal((await c('PUT', '/api/assets', { house_id: hC, ...ASSET })).status, 404);
     assert.equal((await c('PUT', '/api/assets', { house_id: hA, ...ASSET, category: 'Naves' })).status, 422);
     assert.equal((await c('PUT', '/api/assets', { house_id: hA, ...ASSET, qty: 0 })).status, 422);
-    // diretor e administrativo: só leitura
+    // diretor: só leitura; administrativo regista (desde 11/12/2026)
     assert.equal((await d('PUT', '/api/assets', { house_id: hA, ...ASSET })).status, 403);
-    assert.equal((await a('PUT', '/api/assets', { house_id: hA, ...ASSET })).status, 403);
+    assert.equal((await a('PUT', '/api/assets', { house_id: hC, ...ASSET })).status, 200);
 
     let data = (await d('GET', '/api/data')).json;
     const it = data.assets.find((x) => x.house_id === hA);
     assert.equal(it.unit_value, 120.5); assert.equal(it.qty, 4); assert.equal(it.hist.length, 1);
     assert.deepEqual(data.catalog.assetCats.slice(0, 2), ['Camas', 'Colchões']);
 
-    // corrigir: coordenador sem código → 403; com código → ok e fica no histórico
-    assert.equal((await c('PUT', '/api/assets', { id: it.id, ...ASSET, condition: 'Bom' })).status, 403);
-    assert.equal((await c('PUT', '/api/assets', { id: it.id, ...ASSET, condition: 'Bom', auth_code: CODE })).status, 200);
+    // corrigir: coordenador sem código, fica no histórico
+    assert.equal((await c('PUT', '/api/assets', { id: it.id, ...ASSET, condition: 'Bom' })).status, 200);
     // transferir 1 para Gijón (parte); não para outra delegação
-    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 1, to_house_id: hC, date: '2026-11-20', reason: 'x', auth_code: CODE })).status, 404);
-    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 9, to_house_id: hA2, date: '2026-11-20', auth_code: CODE })).status, 422);
-    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 1, to_house_id: hA2, date: '2026-11-20', reason: 'reforço', auth_code: CODE })).status, 200);
+    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 1, to_house_id: hC, date: '2026-11-20', reason: 'x' })).status, 404);
+    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 9, to_house_id: hA2, date: '2026-11-20' })).status, 422);
+    assert.equal((await c('POST', `/api/assets/${it.id}/transfer`, { qty: 1, to_house_id: hA2, date: '2026-11-20', reason: 'reforço' })).status, 200);
     // abater 3 (tudo o que resta) → abatido
     assert.equal((await g('POST', `/api/assets/${it.id}/writeoff`, { qty: 3, date: '2026-11-21', reason: '' })).status, 422); // motivo obrigatório
     assert.equal((await g('POST', `/api/assets/${it.id}/writeoff`, { qty: 3, date: '2026-11-21', reason: 'partidas' })).status, 200);
@@ -107,12 +105,11 @@ test('investimentos e carências: ligadas a obra, pendentes ou desconto; valida�
     assert.equal(gs.find((x) => x.inv_pending).amount, 100);
     assert.equal(data.investments.find((x) => x.id === inv.json.id).value, 3000);
 
-    // anular: investimento com carência associada não se anula; coordenador precisa do código
-    assert.equal((await c('POST', `/api/investments/${inv.json.id}/void`, { reason: 'engano', auth_code: CODE })).status, 422);
-    assert.equal((await c('POST', `/api/graces/${free.json.id}/void`, { reason: 'engano' })).status, 403);
-    assert.equal((await c('POST', `/api/graces/${free.json.id}/void`, { reason: 'engano', auth_code: CODE })).status, 200);
-    assert.equal((await c('PUT', '/api/graces', { id: free.json.id, ...G, auth_code: CODE })).status, 422); // anulada
-    assert.equal((await c('POST', `/api/investments/${invB}/void`, { reason: 'duplicado', auth_code: CODE })).status, 200);
+    // anular: investimento com carência associada não se anula; coordenador anula sem código
+    assert.equal((await c('POST', `/api/investments/${inv.json.id}/void`, { reason: 'engano' })).status, 422);
+    assert.equal((await c('POST', `/api/graces/${free.json.id}/void`, { reason: 'engano' })).status, 200);
+    assert.equal((await c('PUT', '/api/graces', { id: free.json.id, ...G })).status, 422); // anulada
+    assert.equal((await c('POST', `/api/investments/${invB}/void`, { reason: 'duplicado' })).status, 200);
     // corrigir o valor do investimento fica no histórico
     assert.equal((await g('PUT', '/api/investments', { id: inv.json.id, date: '2026-05-10', description: 'Obras da cozinha', category: 'Obras e remodelações', value: 3200 })).status, 200);
     data = (await d('GET', '/api/data')).json;
