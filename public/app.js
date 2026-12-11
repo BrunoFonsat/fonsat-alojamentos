@@ -1909,6 +1909,10 @@ function openGrace(x, g = null) {
 // Camadas delegação › região › alojamento (árvore ou cartões), entradas e saídas, histórico de 12 meses.
 // Custo por pessoa = custo ÷ pessoas alojadas, ponderado nos totais (só alojamentos com custo e com pessoas).
 const DIRS = () => D.dir ?? { cost_limit: null, low_occ: 50, history: [] };
+/** Ecrã de telemóvel (a Visão do Diretor fica compacta). Ao atravessar o limite, redesenha. */
+const PHONE_MQ = matchMedia('(max-width:560px)');
+const PHONE = () => PHONE_MQ.matches;
+PHONE_MQ.addEventListener('change', () => { if (user && D) render(); });
 const LIMIT = () => DIRS().cost_limit;
 const LOWP = () => pct(DIRS().low_occ);
 const daysIn = (m) => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
@@ -2035,11 +2039,11 @@ function cardsView() {
         h('div', { class: 't' }, h('div', h('div', { class: 'name' }, g.label), h('div', { class: 'reg' }, isH ? [g.x.code, REG(g.x), DEL_SHORT[g.x.delegation]].filter(Boolean).join(' · ') : `${A.n} alojamento${A.n === 1 ? '' : 's'}`)), isH ? null : h('span', { class: 'go' }, 'abrir ›')),
         h('div', { class: 'big' }, eur(isH ? s.cost : A.cost || null, 0), h('small', 'por mês'), isH ? noRentMark(s) : null),
         h('div', { class: 'row' }, h('span', 'Funcionários alojados'), h('b', usedTxt)),
-        h('div', { class: 'row' }, h('span', 'Camas'), h('b', isH ? (s.cap == null ? 'lotação ?' : `${s.used ?? '?'} de ${s.cap}`) : h('span', `${num(A.usedKnownCap)} de ${num(A.cap)}`, A.people > A.usedKnownCap ? h('small', { class: 'need', title: 'Funcionários em alojamentos sem lotação registada' }, ` +${A.people - A.usedKnownCap} sem lotação`) : null))),
+        h('div', { class: 'row key camas' }, h('span', 'Camas'), h('b', isH ? (s.cap == null ? 'lotação ?' : `${s.used ?? '?'} de ${s.cap}`) : h('span', `${num(A.usedKnownCap)} de ${num(A.cap)}`, A.people > A.usedKnownCap ? h('small', { class: 'need', title: 'Funcionários em alojamentos sem lotação registada' }, ` +${A.people - A.usedKnownCap} sem lotação`) : null))),
         h('div', { class: 'occrow' }, isH ? occBar(s.used ?? 0, s.cap) : occBar(A.usedKnownCap, A.cap), h('span', pct(isH ? (s.cap && s.used != null ? (s.used / s.cap) * 100 : null) : (A.cap ? (A.usedKnownCap / A.cap) * 100 : null)))),
         h('div', { class: 'row' }, h('span', 'Camas livres'), h('b', isH ? (s.cap != null && s.used != null ? Math.max(0, s.cap - s.used) : '—') : num(A.free))),
         isH ? null : h('div', { class: 'row' }, h('span', 'Alojamentos vazios'), h('b', { class: A.empty ? 'warn-t' : '' }, num(A.empty))),
-        h('div', { class: 'row key' }, h('span', 'Custo por pessoa'), isH ? ppChip(st, s.perPerson, s.state === 'empty') : ppChip(st, A.perPerson)));
+        h('div', { class: 'row key pp' }, h('span', 'Custo por pessoa'), isH ? ppChip(st, s.perPerson, s.state === 'empty') : ppChip(st, A.perPerson)));
     })));
 }
 /** Gráfico simples de um só valor (nunca dois eixos), com dica ao passar o rato. */
@@ -2082,8 +2086,8 @@ function historyPanel() {
   const a = rows[0], b = rows[rows.length - 1], tin = rows.slice(1).reduce((s, r) => s + r.inn, 0), tout = rows.slice(1).reduce((s, r) => s + r.out, 0);
   const tip = (r) => [['Pessoas alojadas', num(r.people)], ['Entradas / saídas', `+${r.inn} / −${r.out}`], ['Custo mensal', eur(r.cost, 0)], ['Custo por pessoa', eur(r.pp, 0)]];
   const diff = (x1, x0, f) => (x1 != null && x0 != null ? `${sgn(x1 - x0)}${f(Math.abs(x1 - x0))}` : '—');
-  return h('section', { class: 'panel' },
-    h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Histórico ', h('span', { class: 'muted' }, '· últimos 12 meses')),
+  return dirBlock('hist', h('span', 'Histórico ', h('span', { class: 'muted' }, '· últimos 12 meses')), PHONE() ? h('span', { class: 'muted small' }, `${num(a.people)} → ${num(b.people)} pessoas`) : null,
+    h('div', { class: 'sect', style: 'margin-top:0' }, PHONE() ? h('span') : h('h2', 'Histórico ', h('span', { class: 'muted' }, '· últimos 12 meses')),
       seg([['', 'Todas'], ...D.delegations], DRILL.hist, (v) => { DRILL.hist = v; render(); })),
     h('div', { class: 'hsum' },
       h('div', h('span', 'Pessoas alojadas'), h('b', `${num(a.people)} → ${num(b.people)}`), h('small', `${diff(b.people, a.people, num)} em 12 meses`)),
@@ -2098,14 +2102,20 @@ function historyPanel() {
         rows.map((r) => h('tr', td(monthLabel(r.m)), td(num(r.people), true), td(`+${r.inn}`, true), td(`−${r.out}`, true), td(eur(r.cost, 0), true), td(eur(r.pp, 0), true), h('td', { class: 'n' }, deltaEl({ d: r.d })))))),
     h('p', { class: 'help' }, 'Pessoas: as entradas e saídas registadas na aplicação (meses antes dos registos podem aparecer com menos pessoas). Custo: a renda atual de cada alojamento (o histórico de rendas ainda não é guardado) e as despesas do mês, reais quando lançadas. Δ €/pessoa: quanto o custo por pessoa mudou face ao mês anterior; passe o rato para ver que parte vem das entradas e saídas e que parte vem dos custos.'));
 }
+/** Bloco da Visão do Diretor: no computador um painel com título; no telemóvel fechado, a abrir ao tocar (com um número de resumo). */
+function dirBlock(key, title, sum, ...body) {
+  const hist = key === 'hist';
+  if (!PHONE()) return h('section', { class: 'panel' }, hist ? null : h('h2', title), ...body);
+  return foldBox(`dir:${key}`, 'panel fold dfold', [h('span', { class: 'dft' }, title), sum], ...body);
+}
 function viewDirector() {
   const list = D.houses, A = agg(list), lim = LIMIT();
   const act = list.filter((x) => x.active);
   const pend = list.filter((x) => x.active).map((x) => [x, pendingData(x)]).filter(([, p]) => p.length);
-  const mode = mem.drill ?? 'arvore', allOpen = D.delegations.every(([k]) => DRILL.open.has(`d:${k}`));
+  const phone = PHONE(), mode = phone ? 'cartoes' : mem.drill ?? 'arvore', allOpen = D.delegations.every(([k]) => DRILL.open.has(`d:${k}`));
   const contracts = list.filter((x) => x.active && x.contract_end && daysUntil(x.contract_end) <= 90).sort((a, b) => a.contract_end.localeCompare(b.contract_end));
   const dep = list.filter((x) => x.active && x.deposit_amount != null);
-  return h('div',
+  return h('div', { class: 'dirv' },
     h('div', { class: 'head' }, h('div', h('h1', 'Visão do Diretor'), h('div', { class: 'sub' }, `Todas as delegações · ${monthLabel(thisMonth())} · `, lim != null ? `limite ${eur(lim, 0)} por pessoa` : h('a', { href: '#/definicoes' }, 'definir o limite por pessoa'))),
       h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/patrimonio' }, icon('box'), 'Património'), h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'))),
     // cartões principais: os mesmos do painel geral (alojamentos, ocupação, camas livres, custo mensal, custo por pessoa)
@@ -2113,7 +2123,7 @@ function viewDirector() {
     h('section', { class: 'panel' },
       h('div', { class: 'sect', style: 'margin-top:0' }, h('h2', 'Delegações, regiões e alojamentos'),
         h('span', { class: 'inl' }, mode === 'arvore' ? h('button', { class: 'btn ghost sm', onclick: () => { DRILL.open.clear(); if (!allOpen) D.delegations.forEach(([k]) => DRILL.open.add(`d:${k}`)); render(); } }, allOpen ? 'Fechar tudo' : 'Abrir delegações') : null,
-          seg([['arvore', 'Árvore', 'list'], ['cartoes', 'Cartões', 'grid']], mode, (v) => { mem.drill = v; remember(); render(); }))),
+          phone ? null : seg([['arvore', 'Árvore', 'list'], ['cartoes', 'Cartões', 'grid']], mode, (v) => { mem.drill = v; remember(); render(); }))),
       mode === 'arvore' ? treeView() : cardsView(),
       h('div', { class: 'legend sp' },
         lim != null ? [h('span', h('span', { class: 'dot c-green' }), `Até ${eur(lim, 0)}/pessoa`), h('span', h('span', { class: 'dot c-red' }), `Acima de ${eur(lim, 0)}/pessoa`)] : h('span', h('span', { class: 'dot c-none' }), 'Sem limite definido'),
@@ -2122,11 +2132,11 @@ function viewDirector() {
         mode === 'arvore' ? [h('span', h('span', { class: 'dlt up' }, '▲'), 'custo por pessoa subiu'), h('span', h('span', { class: 'dlt down' }, '▼'), 'desceu')] : null)),
     historyPanel(),
     h('div', { class: 'grid2' },
-    (() => { const V = invAgg(list); return h('section', { class: 'panel' }, h('h2', 'Investimento e património'),
+    (() => { const V = invAgg(list); return dirBlock('inv', 'Investimento e património', h('b', eur(V.net, 0)),
       h('dl', { class: 'facts tight' }, h('dt', 'Investimento bruto'), h('dd', eur(V.inv, 0)), h('dt', 'Compensado por carências'), h('dd', V.comp ? `− ${eur(V.comp, 0)}` : '—'),
         h('dt', h('b', 'Investimento líquido')), h('dd', h('b', eur(V.net, 0))), h('dt', 'Descontos de renda sem obra'), h('dd', eur(V.graceFree, 0)),
         h('dt', 'Património Fonsat'), h('dd', h('a', { href: '#/patrimonio' }, eur(V.assets, 0))))); })(),
-    h('section', { class: 'panel' }, h('h2', 'Contratos e cauções'),
+    dirBlock('ctr', 'Contratos e cauções', (() => { const n = contracts.filter((x) => daysUntil(x.contract_end) >= 0).length; return n ? chip('warn', `${n} a terminar`) : null; })(),
       h('dl', { class: 'facts tight' },
         h('dt', 'Contratos a terminar (90 dias)'), h('dd', String(contracts.filter((x) => daysUntil(x.contract_end) >= 0).length)),
         h('dt', 'Contratos já terminados'), h('dd', String(contracts.filter((x) => daysUntil(x.contract_end) < 0).length)),
@@ -2176,7 +2186,7 @@ function viewHouseDir(x) {
   const s = fin(x), p = pendingData(x), need = needFor(s);
   const tab = DIR_TABS.some(([k]) => k === mem.dtab) ? mem.dtab : 'resumo';
   const body = { resumo: tabSummaryDir, funcionarios: tabWorkersDir, custos: tabCosts, investimentos: tabInvest, patrimonio: tabAssets, carencias: tabGraces, contrato: tabContractDir }[tab](x, s);
-  return h('div',
+  return h('div', { class: 'dirv dficha' },
     h('a', { href: '#/', class: 'back' }, icon('back'), 'Visão do Diretor'),
     h('div', { class: 'head' },
       h('div', h('h1', x.name), h('div', { class: 'sub' }, ppChip(s.state, s.perPerson, s.state === 'empty'), h('span', [x.code, x.building ? `Edifício ${x.building}` : null, x.region, delLabel(x.delegation)].filter(Boolean).join(' · ')), x.active ? null : chip('', 'Inativo'))),
@@ -2255,7 +2265,7 @@ function viewAssetsDir() {
     return out;
   };
   const allOpen = D.delegations.every(([k]) => PAT.open.has(`d:${k}`)), mode = mem.pat ?? 'aloj';
-  return h('div',
+  return h('div', { class: 'dirv' },
     h('a', { href: '#/', class: 'back' }, icon('back'), 'Visão do Diretor'),
     h('div', { class: 'head' }, h('div', h('h1', 'Património'), h('div', { class: 'sub' }, 'Todas as delegações · bens da Fonsat nos alojamentos · valor de aquisição, sem depreciação')), chip('', icon('lock'), 'Só consulta')),
     h('div', { class: 'kgrid' },
