@@ -846,8 +846,25 @@ function passFilter(x) {
 }
 const searchKey = (x) => `${x.code} ${x.name} ${x.building} ${x.region} ${x.address}`.toLowerCase();
 /** Alojamento que a empresa paga mas desconta aos funcionários: tarja na ficha e etiqueta no cartão (o custo conta na mesma). */
-const deductBanner = (x) => (x.deducts ? h('div', { class: 'alert info deduct', role: 'note' }, icon('users'), h('span', h('b', 'Desconta dos funcionários. '), 'A empresa paga este alojamento, mas desconta o valor aos funcionários alojados.')) : null);
-const deductTag = (x) => (x.deducts ? h('span', { class: 'tag2 deduct', title: 'A empresa paga e desconta aos funcionários' }, 'desconta') : null);
+const DEDUCT_TXT = 'A empresa paga este alojamento, mas desconta o valor aos funcionários alojados.';
+const deductBanner = (x) => (x.deducts ? h('div', { class: 'alert info deduct', role: 'note' }, icon('users'), h('span', h('b', 'Desconta dos funcionários. '), DEDUCT_TXT)) : null);
+/** Etiqueta «desconta ⓘ» no cartão: ao tocar abre (ou fecha) um balão com a explicação, sem abrir a ficha. */
+function closeDeduct() {
+  document.querySelectorAll('.dpop').forEach((p) => p.remove());
+  document.querySelectorAll('.tag2.deduct[aria-expanded=true]').forEach((t) => t.setAttribute('aria-expanded', 'false'));
+}
+function toggleDeduct(e) {
+  if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault(); e.stopPropagation();
+  const tag = e.currentTarget, card = tag.closest('.card'), wasOpen = tag.getAttribute('aria-expanded') === 'true';
+  closeDeduct();
+  if (!card || wasOpen) return;
+  const pop = h('div', { class: 'alert info deduct dpop', role: 'note', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); closeDeduct(); } },
+    icon('users'), h('span', h('b', 'Desconta dos funcionários. '), DEDUCT_TXT));
+  (card.querySelector(':scope > .t') ?? card.firstChild).after(pop); tag.setAttribute('aria-expanded', 'true');
+}
+document.addEventListener('click', (e) => { if (!e.target.closest?.('.dpop, .tag2.deduct')) closeDeduct(); });
+const deductTag = (x) => (x.deducts ? h('span', { class: 'tag2 deduct', role: 'button', tabindex: '0', 'aria-expanded': 'false', title: 'O que significa?', onclick: toggleDeduct, onkeydown: toggleDeduct }, 'desconta', h('span', { class: 'ib', 'aria-hidden': 'true' }, 'i')) : null);
 function houseCard(x) {
   const s = stats(x), st = statusOf(x);
   return h('a', { class: `card s-${st}`, href: `#/casa/${x.id}`, 'data-q': searchKey(x) },
