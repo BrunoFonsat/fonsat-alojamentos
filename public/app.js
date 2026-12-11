@@ -796,7 +796,7 @@ function viewDashboard() {
       t.nUnknown > t.nNoCap ? h('div', { class: 'row' }, h('span', `${t.nUnknown - t.nNoCap} com ocupação por confirmar`), h('b', `${num(t.usedUnknown - t.noCap)} pessoa${t.usedUnknown - t.noCap === 1 ? '' : 's'}`)) : null,
       h('div', { class: 'row' }, h('span', 'Livres'), h('b', t.over ? `${num(t.free)} (+${t.over} a mais)` : num(t.free))),
       h('div', { class: 'row' }, h('span', 'Custo mensal'), h('b', eur(t.cost, 0))),
-      h('div', { class: 'row' }, h('span', 'Por pessoa'), h('b', eur(t.perPerson, 0))));
+      h('div', { class: 'row key' }, h('span', 'Por pessoa'), h('b', eur(t.perPerson, 0))));
   });
   return h('div',
     h('div', { class: 'head' }, h('div', h('h1', 'Painel'), h('div', { class: 'sub' }, `Todas as delegações · hoje, ${dateLabel(today())}`)),
@@ -808,7 +808,7 @@ function viewDashboard() {
     alertsPanel(alerts, D.delegations));
 }
 /** Pessoas em alojamentos sem lotação registada (como na Visão do Diretor). */
-const noCapRow = (t) => (t.nNoCap ? h('div', { class: 'row warn-t', title: `${t.nNoCap} alojamento${t.nNoCap === 1 ? '' : 's'} sem lotação registada; quem lá está não entra nas camas ocupadas` },
+const noCapRow = (t) => (t.nNoCap ? h('div', { class: 'row key warn-t', title: `${t.nNoCap} alojamento${t.nNoCap === 1 ? '' : 's'} sem lotação registada; quem lá está não entra nas camas ocupadas` },
   h('span', 'Lotação por confirmar'), h('b', { style: 'white-space:nowrap' }, `+${num(t.noCap)} pessoa${t.noCap === 1 ? '' : 's'}`)) : null);
 /** Ir de um alerta direto ao sítio onde se corrige: formulário de edição, ocupantes ou mapa da ficha. */
 let goAlert = null;
@@ -849,7 +849,7 @@ function houseCard(x) {
   return h('a', { class: `card s-${st}`, href: `#/casa/${x.id}`, 'data-q': searchKey(x) },
     h('div', { class: 't' }, h('div', h('div', { class: 'name' }, x.name), h('div', { class: 'reg' }, [x.code, x.building ? `Ed. ${x.building}` : null, x.region || '—'].filter(Boolean).join(' · '))), alertChip(houseAlerts(x))),
     h('div', { class: 'big' }, `${s.used}${s.cap != null ? `/${s.cap}` : ''}`, h('small', 'camas'), x.active && s.cap == null ? h('small', { class: 'need warn-t', title: 'Lotação por preencher' }, ' lotação ?') : null), occBar(s.used, s.cap),
-    h('div', { class: 'row' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))),
+    h('div', { class: 'row key' }, h('span', STATUS[st]), h('b', s.perPerson != null ? `${eur(s.perPerson, 0)}/pessoa` : eur(s.cost, 0))),
     confirmedNote(x));
 }
 /** Itens da lista: uma casa, ou um edifício com os seus andares (2+ andares do mesmo edifício na lista). */
@@ -875,7 +875,7 @@ function buildingCard(it) {
     h('ul', { class: 'floors' }, xs.map((x) => { const fs = stats(x), fst = statusOf(x);
       return h('li', h('span', { class: `dot s-${fst}`, title: STATUS[fst] }), h('a', { href: `#/casa/${x.id}` }, x.name),
         h('span', { class: 'muted small' }, `${fs.used}${fs.cap != null ? `/${fs.cap}` : ''}${fs.free != null && fs.free > 0 ? ` · ${fs.free} livre${fs.free === 1 ? '' : 's'}` : ''}`), confirmedNote(x)); })),
-    h('div', { class: 'row' }, h('span', 'Custo mensal'), h('b', `${eur(T.cost, 0)}${T.perPerson != null ? ` · ${eur(T.perPerson, 0)}/pessoa` : ''}`)));
+    h('div', { class: 'row key' }, h('span', 'Custo mensal'), h('b', `${eur(T.cost, 0)}${T.perPerson != null ? ` · ${eur(T.perPerson, 0)}/pessoa` : ''}`)));
 }
 function houseTable(list) {
   return table([{ t: '' }, 'Alojamento', 'Região', { t: 'Ocupação', n: true }, { t: 'Livres', n: true }, { t: 'Custo mensal', n: true }, { t: '€/pessoa', n: true }, ''],
@@ -2039,7 +2039,7 @@ function cardsView() {
         h('div', { class: 'occrow' }, isH ? occBar(s.used ?? 0, s.cap) : occBar(A.usedKnownCap, A.cap), h('span', pct(isH ? (s.cap && s.used != null ? (s.used / s.cap) * 100 : null) : (A.cap ? (A.usedKnownCap / A.cap) * 100 : null)))),
         h('div', { class: 'row' }, h('span', 'Camas livres'), h('b', isH ? (s.cap != null && s.used != null ? Math.max(0, s.cap - s.used) : '—') : num(A.free))),
         isH ? null : h('div', { class: 'row' }, h('span', 'Alojamentos vazios'), h('b', { class: A.empty ? 'warn-t' : '' }, num(A.empty))),
-        h('div', { class: 'row' }, h('span', 'Custo por pessoa'), isH ? ppChip(st, s.perPerson, s.state === 'empty') : ppChip(st, A.perPerson)));
+        h('div', { class: 'row key' }, h('span', 'Custo por pessoa'), isH ? ppChip(st, s.perPerson, s.state === 'empty') : ppChip(st, A.perPerson)));
     })));
 }
 /** Gráfico simples de um só valor (nunca dois eixos), com dica ao passar o rato. */
@@ -2357,3 +2357,13 @@ try {
   if (user && !user.mustChange) await reload();
 } catch (e) { user = null; console.error(e.message); }
 render();
+
+// ---------- PROTÓTIPO (só em localhost): comparar versões do telemóvel A / B / C ----------
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  const MOB = [['', 'Atual'], ['a', 'A'], ['b', 'B'], ['c', 'C']];
+  let cur = ''; try { cur = localStorage.getItem('aloj-mob') ?? ''; } catch { /* sem armazenamento */ }
+  const apply = (v) => { cur = v; document.documentElement.dataset.mob = v; try { localStorage.setItem('aloj-mob', v); } catch { /* idem */ } bar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v))); };
+  const bar = h('div', { class: 'mobproto', role: 'group', 'aria-label': 'Protótipo do telemóvel' }, h('span', 'Protótipo'),
+    MOB.map(([v, l]) => h('button', { type: 'button', 'data-v': v, onclick: () => apply(v) }, l)));
+  document.body.append(bar); apply(cur);
+}
