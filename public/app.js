@@ -1055,9 +1055,22 @@ const fleetState = (v) => (v.ignition && !v.idling && (v.speed ?? 0) > 0 ? 'move
 /** «2026-12-14 16:48:03+00» / «…+00:00» → Date (ou null). */
 const fleetTime = (at) => { if (!at) return null; const t = new Date(String(at).trim().replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')); return Number.isNaN(+t) ? null : t; };
 const fleetWhen = (t) => (t ? `${t.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' })} ${t.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}` : '—');
+const escHtml = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** Símbolo do carro (SVG fixo, sem dados externos). */
+const CAR_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M5 11l1.6-4.3A2 2 0 0 1 8.5 5.4h7a2 2 0 0 1 1.9 1.3L19 11a2 2 0 0 1 2 2v4a1 1 0 0 1-1 1h-1a2 2 0 0 1-4 0H9a2 2 0 0 1-4 0H4a1 1 0 0 1-1-1v-4a2 2 0 0 1 2-2zm2.2 0h9.6l-1.2-3.3a.5.5 0 0 0-.5-.3h-6.2a.5.5 0 0 0-.5.3L7.2 11zM7 15.5A1.5 1.5 0 1 0 7 12.5a1.5 1.5 0 0 0 0 3zm10 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"/></svg>';
+/** Carrinha de 9 lugares (SVG fixo). */
+const VAN_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="currentColor"><path d="M3 7a2 2 0 0 1 2-2h10.2a2 2 0 0 1 1.6.8l3.8 5A2 2 0 0 1 21 12v4a1 1 0 0 1-1 1h-1a2.5 2.5 0 0 1-5 0H9.5a2.5 2.5 0 0 1-5 0H4a1 1 0 0 1-1-1V7zm2 0v3.5h3V7H5zm4.5 0v3.5h3V7h-3zm4.5 0v3.5h4.2L15.6 7H14zM7 18.3a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6zm9.5 0a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6z"/></svg>';
+const FLEET_LABEL_ZOOM = 11; // a partir deste zoom (cidade) a matrícula aparece por baixo do carro
 /** Camada «Viaturas» no mapa: liga/desliga, atualiza a cada minuto enquanto o mapa estiver aberto. */
 function fleetLayer(m, bar) {
-  const layer = L.layerGroup(); let timer = null;
+  // carros muito juntos agrupam-se num círculo com o número
+  const layer = L.markerClusterGroup ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 36, spiderfyOnMaxZoom: true,
+    // agrupados: um só carro com um número pequeno; ao aproximar, separam-se nos carros e carrinhas de cada um
+    iconCreateFunction: (c) => L.divIcon({ html: `<div class="car carcl"><span class="cic">${CAR_SVG}</span><b class="cn">${c.getChildCount()}</b></div>`,
+      className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15] }) }) : L.layerGroup();
+  let timer = null;
+  const labels = () => m.getContainer().classList.toggle('car-labels', m.getZoom() >= FLEET_LABEL_ZOOM);
+  m.on('zoomend', labels); labels();
   const info = h('span', { class: 'small muted', 'aria-live': 'polite' });
   const chk = h('input', { type: 'checkbox', checked: mem.fleetOn !== false });
   const load = async () => {
@@ -1070,9 +1083,11 @@ function fleetLayer(m, bar) {
       const vs = r.vehicles.filter((v) => v.lat != null && v.lng != null);
       for (const v of vs) {
         const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000;
-        const ic = L.divIcon({ html: h('div', { class: `car c-${st}${old ? ' old' : ''}`, title: `${v.plate} · ${FLEET_ST[st]}` }, v.plate || v.name || '?'), className: 'car-wrap', iconSize: null });
+        const ic = L.divIcon({ html: `<div class="car c-${st}${old ? ' old' : ''}" title="${escHtml(`${v.plate} · ${FLEET_ST[st]}`)}"><span class="cic">${v.kind === 'van' ? VAN_SVG : CAR_SVG}</span><span class="cpl">${escHtml(v.plate || v.name || '?')}</span></div>`,
+          className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] });
         L.marker([v.lat, v.lng], { icon: ic, title: v.plate, zIndexOffset: 1000 }).bindPopup(h('div', { class: 'carpop' },
           h('b', v.plate || '—'), v.name && v.name !== v.plate ? h('div', { class: 'muted small' }, v.name) : null,
+          h('div', { class: 'small' }, v.kind === 'van' ? 'Carrinha (9 lugares)' : 'Ligeiro', v.model || v.type ? h('span', { class: 'muted' }, ` · ${[v.model, v.type].filter(Boolean).join(' · ')}`) : null),
           h('div', h('span', { class: `dot c-${st}` }), ' ', FLEET_ST[st], st === 'move' && v.speed != null ? ` · ${v.speed} km/h` : ''),
           h('div', { class: 'small' }, `Posição de ${fleetWhen(t)}`, old ? h('span', { class: 'warn-t' }, ' (há mais de 24 h)') : null),
           v.addr ? h('div', { class: 'small muted' }, v.addr) : null)).addTo(layer);

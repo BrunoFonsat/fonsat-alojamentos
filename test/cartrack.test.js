@@ -46,7 +46,9 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
   const { server, login } = await boot();
   const ct = await fakeCartrack((req, res) => {
     if (req.headers.authorization !== `Basic ${Buffer.from('FICT00001:chave-ficticia').toString('base64')}`) { res.writeHead(401); res.end('{}'); return; }
-    res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(SAMPLE));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url.startsWith('/rest/vehicles?')) { res.end(JSON.stringify({ data: [{ vehicle_id: 101, manufacturer: 'Ford', model: 'Transit Custom', vehicle_type: 'Van' }, { vehicle_id: 102, manufacturer: 'Renault', model: 'Clio', vehicle_type: 'Car' }] })); return; }
+    res.end(JSON.stringify(SAMPLE));
   });
   try {
     const m = await login('m@t.pt'), g = await login('g@t.pt'), d = await login('d@t.pt');
@@ -60,15 +62,19 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
     assert.equal((await d('GET', '/api/frota')).status, 404);
     r = await m('GET', '/api/frota');
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(ct.seen.at(-1).url, '/rest/vehicles/status');
+    assert.ok(ct.seen.some((x) => x.url === '/rest/vehicles/status'));
     const [a, b] = r.json.vehicles;
-    assert.deepEqual(a, { id: 101, plate: 'AA-00-AA', name: 'Carrinha 1', lat: 43.36, lng: -5.85, at: '2026-12-14 10:00:00+00:00', speed: 54, ignition: true, idling: false, bearing: 90, addr: 'Rua Fictícia 1, Oviedo' });
-    assert.equal(b.lat, null);
+    assert.deepEqual(a, { id: 101, plate: 'AA-00-AA', name: 'Carrinha 1', kind: 'van', model: 'Ford Transit Custom', type: 'Van', lat: 43.36, lng: -5.85, at: '2026-12-14 10:00:00+00:00', speed: 54, ignition: true, idling: false, bearing: 90, addr: 'Rua Fictícia 1, Oviedo' });
+    assert.equal(b.lat, null); assert.equal(b.kind, 'car'); assert.equal(b.model, 'Renault Clio');
     assert.ok(!JSON.stringify(r.json).includes('Fictício') && !JSON.stringify(r.json).includes('tag')); // RGPD: sem condutor
     // guarda 30 s: o segundo pedido não volta à Cartrack
     const n = ct.seen.length;
     assert.equal((await m('GET', '/api/frota')).json.cached, true);
     assert.equal(ct.seen.length, n);
+    // lista manual: força carrinha pela matrícula (com ou sem hífens)
+    process.env.CARTRACK_VANS = 'bb11bb'; resetFleetCache();
+    assert.equal((await m('GET', '/api/frota')).json.vehicles[1].kind, 'van');
+    delete process.env.CARTRACK_VANS;
     // chave errada: mensagem clara
     process.env.CARTRACK_KEY = 'errada'; resetFleetCache();
     r = await m('GET', '/api/frota');

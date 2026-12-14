@@ -5,18 +5,46 @@
 
 const DEFAULT_URL = 'https://fleetapi-pt.cartrack.com/rest';
 const CACHE_MS = 30 * 1000; // /vehicles/status tem limite de 60 pedidos por minuto (conta inteira)
+const DETAILS_MS = 60 * 60 * 1000; // ficha das viaturas (tipo, marca, modelo) muda pouco: 1 hora
 let cache = null; // { at, key, data }
+let details = null; // { at, key, map: Map(vehicle_id → { type, make, model }) }
+
+// A Cartrack não diz o número de lugares: reconhece-se a carrinha de 9 lugares pelo tipo ou modelo (afinar com os dados reais)
+// e, em último caso, pela lista CARTRACK_VANS (matrículas separadas por vírgulas).
+const VAN_RE = /\b(van|minibus|mini-bus|minivan|furg[aã]o|carrinha|comercial|9 ?lug|9 ?seat|transit|tourneo|vito|viano|trafic|vivaro|primastar|transporter|caravelle|multivan|jumpy|expert|proace|traveller|spacetourer|scudo|talento|ducato|boxer|jumper|sprinter|master|movano|crafter|nv300|nv400|h-?1|staria)\b/i;
+const plateKey = (t) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const vanList = () => new Set(String(process.env.CARTRACK_VANS ?? '').split(',').map(plateKey).filter(Boolean));
 
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 export const fleetConfigured = () => !!(process.env.CARTRACK_USER && process.env.CARTRACK_KEY);
 
 /** Só para os testes: esquece a última resposta guardada. */
-export const resetFleetCache = () => { cache = null; };
+export const resetFleetCache = () => { cache = null; details = null; };
 
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const bool = (v) => (v == null ? null : v === true || v === 'true' || v === 1);
 
-/** Estado mais recente das viaturas: [{ id, plate, name, lat, lng, at, speed, ignition, idling, bearing, addr }]. */
+const authHeader = () => `Basic ${Buffer.from(`${process.env.CARTRACK_USER}:${process.env.CARTRACK_KEY}`).toString('base64')}`;
+
+/** Tipo, marca e modelo de cada viatura (GET /vehicles, paginado). Se falhar, segue sem eles (tudo aparece como carro). */
+async function fleetDetails(base, key) {
+  if (details && details.key === key && Date.now() - details.at < DETAILS_MS) return details.map;
+  const map = new Map();
+  try {
+    for (let page = 1; page <= 10; page++) {
+      const r = await fetch(`${base}/vehicles?page=${page}&limit=500`, { headers: { authorization: authHeader(), accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) break;
+      const rows = (await r.json())?.data;
+      if (!Array.isArray(rows)) break;
+      for (const v of rows) map.set(v.vehicle_id, { type: v.vehicle_type ?? '', make: v.manufacturer ?? '', model: v.model ?? '' });
+      if (rows.length < 500) break;
+    }
+  } catch { /* sem ficha: segue só com o estado */ }
+  details = { at: Date.now(), key, map };
+  return map;
+}
+
+/** Estado mais recente das viaturas: [{ id, plate, name, kind, model, lat, lng, at, speed, ignition, idling, bearing, addr }]. */
 export async function fleetStatus() {
   if (!fleetConfigured()) throw fail(503, 'A integração Cartrack ainda não está configurada (CARTRACK_USER e CARTRACK_KEY).');
   const base = (process.env.CARTRACK_URL || DEFAULT_URL).replace(/\/+$/, '');
@@ -25,7 +53,7 @@ export async function fleetStatus() {
   let r;
   try {
     r = await fetch(`${base}/vehicles/status`, {
-      headers: { authorization: `Basic ${Buffer.from(`${process.env.CARTRACK_USER}:${process.env.CARTRACK_KEY}`).toString('base64')}`, accept: 'application/json' },
+      headers: { authorization: authHeader(), accept: 'application/json' },
       signal: AbortSignal.timeout(15000),
     });
   } catch { throw fail(502, 'Não foi possível contactar a Cartrack. Tente de novo dentro de momentos.'); }
@@ -38,12 +66,16 @@ export async function fleetStatus() {
   let j;
   try { j = await r.json(); } catch { throw fail(502, 'Resposta da Cartrack inválida.'); }
   const rows = Array.isArray(j?.data) ? j.data : [];
+  const info = await fleetDetails(base, key), vans = vanList();
   const vehicles = rows.map((v) => {
-    const loc = v.location ?? {};
+    const loc = v.location ?? {}, d = info.get(v.vehicle_id) ?? {};
+    const model = [d.make, d.model].filter(Boolean).join(' ');
+    const isVan = vans.has(plateKey(v.registration)) || VAN_RE.test(`${d.type ?? ''} ${model} ${v.vehicle_name ?? ''}`);
     return {
       id: v.vehicle_id ?? v.registration ?? null,
       plate: v.registration ?? '',
       name: v.vehicle_name ?? '',
+      kind: isVan ? 'van' : 'car', model, type: d.type ?? '',
       lat: num(loc.latitude), lng: num(loc.longitude),
       at: loc.updated ?? v.event_ts ?? null,
       speed: num(v.speed), ignition: bool(v.ignition), idling: bool(v.idling), bearing: num(v.bearing),
