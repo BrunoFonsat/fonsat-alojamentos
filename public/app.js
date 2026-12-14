@@ -1048,6 +1048,49 @@ function viewDelegation(del) {
 
 // ---------- mapa geral ----------
 const MAP_OCC = [['', 'Toda a ocupação'], ['ok', 'Com camas livres'], ['full', 'Cheios'], ['over', 'Acima da lotação'], ['empty', 'Vazios'], ['unknown', 'Por confirmar']];
+// ---------- viaturas Cartrack no mapa (só master, em afinação desde 14/12/2026) ----------
+const FLEET_REFRESH = 60 * 1000;
+const FLEET_ST = { move: 'Em andamento', on: 'Ligada, parada', off: 'Desligada' };
+const fleetState = (v) => (v.ignition && !v.idling && (v.speed ?? 0) > 0 ? 'move' : v.ignition ? 'on' : 'off');
+/** «2026-12-14 16:48:03+00» / «…+00:00» → Date (ou null). */
+const fleetTime = (at) => { if (!at) return null; const t = new Date(String(at).trim().replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')); return Number.isNaN(+t) ? null : t; };
+const fleetWhen = (t) => (t ? `${t.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' })} ${t.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}` : '—');
+/** Camada «Viaturas» no mapa: liga/desliga, atualiza a cada minuto enquanto o mapa estiver aberto. */
+function fleetLayer(m, bar) {
+  const layer = L.layerGroup(); let timer = null;
+  const info = h('span', { class: 'small muted', 'aria-live': 'polite' });
+  const chk = h('input', { type: 'checkbox', checked: mem.fleetOn !== false });
+  const load = async () => {
+    if (!chk.checked) return;
+    info.textContent = 'A carregar viaturas…';
+    try {
+      const r = await api('GET', '/api/frota');
+      if (!maps.includes(m)) return;
+      layer.clearLayers();
+      const vs = r.vehicles.filter((v) => v.lat != null && v.lng != null);
+      for (const v of vs) {
+        const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000;
+        const ic = L.divIcon({ html: h('div', { class: `car c-${st}${old ? ' old' : ''}`, title: `${v.plate} · ${FLEET_ST[st]}` }, v.plate || v.name || '?'), className: 'car-wrap', iconSize: null });
+        L.marker([v.lat, v.lng], { icon: ic, title: v.plate, zIndexOffset: 1000 }).bindPopup(h('div', { class: 'carpop' },
+          h('b', v.plate || '—'), v.name && v.name !== v.plate ? h('div', { class: 'muted small' }, v.name) : null,
+          h('div', h('span', { class: `dot c-${st}` }), ' ', FLEET_ST[st], st === 'move' && v.speed != null ? ` · ${v.speed} km/h` : ''),
+          h('div', { class: 'small' }, `Posição de ${fleetWhen(t)}`, old ? h('span', { class: 'warn-t' }, ' (há mais de 24 h)') : null),
+          v.addr ? h('div', { class: 'small muted' }, v.addr) : null)).addTo(layer);
+      }
+      const noPos = r.vehicles.length - vs.length;
+      info.textContent = `${vs.length} viatura${vs.length === 1 ? '' : 's'}${noPos ? ` · ${noPos} sem posição` : ''} · atualizado às ${new Date(r.fetchedAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}${r.stale ? ' (a Cartrack pediu para esperar: posições anteriores)' : ''}`;
+    } catch (e) { info.replaceChildren(h('span', { class: 'warn-t' }, e.message)); }
+  };
+  const apply = () => {
+    mem.fleetOn = chk.checked; remember();
+    if (chk.checked) { layer.addTo(m); load(); timer ??= setInterval(load, FLEET_REFRESH); } else { layer.remove(); clearInterval(timer); timer = null; info.textContent = ''; }
+  };
+  chk.addEventListener('change', apply);
+  m.on('unload', () => { clearInterval(timer); timer = null; });
+  bar.replaceChildren(h('label', { class: 'chk' }, chk, ' Viaturas (Cartrack)'), h('button', { class: 'btn sm', type: 'button', onclick: load }, 'Atualizar'), info,
+    h('span', { class: 'legend' }, ...Object.entries(FLEET_ST).map(([k, l]) => h('span', h('span', { class: `dot c-${k}` }), l))), chip('', 'só master · em afinação'));
+  apply();
+}
 function viewMap() {
   const del = seesAll() ? mem.mapDel : user.delegation;
   const scope = D.houses.filter((x) => !del || x.delegation === del);
@@ -1060,6 +1103,7 @@ function viewMap() {
   const panel = h('aside', { class: 'panel mapside', hidden: true, 'aria-live': 'polite' });
   const wrap = h('div', { class: 'mapwrap' }, el, panel);
   const status = h('div', { class: 'small muted', 'aria-live': 'polite' });
+  const fleetBar = isMaster() ? h('div', { class: 'toolbar fleetbar' }) : null;
   const missing = h('div');
   const showMissing = () => {
     const miss = list.filter((x) => x.lat == null);
@@ -1091,6 +1135,7 @@ function viewMap() {
     group.addLayers ? group.addLayers(pinsFor(list)) : pinsFor(list).forEach((mk) => mk.addTo(group));
     if (group.getLayers().length) m.fitBounds(group.getBounds().pad(0.15), { maxZoom: 14 });
     showMissing();
+    if (fleetBar) fleetLayer(m, fleetBar);
     const alive = () => maps.includes(m);
     geocodeMissing(list, (x) => { group.addLayer(pinFor(x)); m.fitBounds(group.getBounds().pad(0.15), { maxZoom: 14 }); },
       (i, n) => { status.textContent = n ? `A localizar alojamentos no mapa pela morada… ${i} de ${n}` : ''; if (!n) showMissing(); }, alive);
@@ -1110,6 +1155,7 @@ function viewMap() {
       regions.length > 1 ? sel('mapRegion', [['', 'Todas as regiões'], ...regions.map((r) => [r, r])], 'Região') : null,
       sel('mapState', [['ativas', 'Ativos'], ['inativas', 'Inativos'], ['todas', 'Ativos e inativos']], 'Estado'),
       sel('mapOcc', MAP_OCC, 'Ocupação')),
+    fleetBar,
     h('div', { class: 'toolbar' }, h('div', { class: 'legend' }, ...['ok', 'full', 'over', 'empty', 'unknown'].map((k) => h('span', { title: k === 'unknown' ? 'Lotação ou ocupação desconhecida' : '' }, h('span', { class: `dot s-${k}` }), STATUS[k])), h('span', 'AST Astúrias · CAT Catalunha · POR Porto'), h('span', h('span', { class: 'cluster mini', style: `background:conic-gradient(${ST_COLOR.ok} 0deg 180deg,${ST_COLOR.full} 180deg 270deg,${ST_COLOR.over} 270deg 360deg)` }, h('span', { class: 'cn' }, '3')), 'grupo: clique para ver a lista')), status),
     wrap, missing);
 }

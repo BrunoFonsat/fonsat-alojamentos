@@ -360,3 +360,10 @@ ul.floors .cnote{border:0;margin:0 0 0 auto;padding:0;font-size:11.5px}
 .f.sug-ok input{border-color:var(--ok)}
 .sugnote{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mut);margin-top:4px}
 .f.sug .sugnote{color:var(--warn)}.f.sug-ok .sugnote{color:var(--ok)}
+/* viaturas Cartrack (só master) */
+.fleetbar{align-items:center;gap:10px;flex-wrap:wrap}
+.car-wrap{background:none;border:0}
+.car{transform:translate(-50%,-50%);display:inline-block;white-space:nowrap;padding:2px 7px;border-radius:6px;border:2px solid #fff;font:700 11px/1.3 system-ui,sans-serif;color:#fff;background:#6b7280;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.car.c-move,.dot.c-move{background:#16a34a}.car.c-on,.dot.c-on{background:#d97706}.car.c-off,.dot.c-off{background:#6b7280}
+.car.old{opacity:.5}
+.carpop{display:grid;gap:3px;min-width:170px}

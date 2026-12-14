@@ -5,6 +5,7 @@ import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { contractReader, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
+import { fleetStatus } from './cartrack.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -1239,6 +1240,11 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     }
     if (m === 'GET' && p === '/api/data') return send(res, 200, await data(u));
     if (m === 'GET' && p === '/api/audit') return send(res, 200, await auditList(u, u0.searchParams));
+    // viaturas Cartrack: em afinação, só o master (para os outros perfis a rota não existe)
+    if (m === 'GET' && p === '/api/frota') {
+      if (!isMaster(u)) throw new HttpError(404, 'Não encontrado.');
+      try { return send(res, 200, await fleetStatus()); } catch (e) { throw new HttpError(e.status || 502, e.message); }
+    }
     if (m === 'GET' && (p === '/api/excel/modelo' || p === '/api/excel/exportar')) {
       const day = new Date().toISOString().slice(0, 10);
       if (p.endsWith('modelo')) return sendFile(res, await buildWorkbook(), 'fonsat-alojamentos-modelo.xlsx');
