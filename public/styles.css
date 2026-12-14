@@ -361,7 +361,16 @@ ul.floors .cnote{border:0;margin:0 0 0 auto;padding:0;font-size:11.5px}
 .sugnote{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mut);margin-top:4px}
 .f.sug .sugnote{color:var(--warn)}.f.sug-ok .sugnote{color:var(--ok)}
 /* viaturas Cartrack (só master) */
-.fleetbar{align-items:center;gap:10px;flex-wrap:wrap}
+.fleetbar{display:grid;gap:8px;position:relative;z-index:1100}
+.fleetrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fleetbar .live{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#16a34a}.fleetbar .live::before{content:'';width:8px;height:8px;border-radius:50%;background:#16a34a;animation:livepulse 1.6s infinite}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.6)}70%{box-shadow:0 0 0 7px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+.fleetsearch{position:relative;max-width:520px}.fleetsearch .fleetq{width:100%}
+ul.fleetres{position:absolute;z-index:1001;top:calc(100% + 4px);left:0;right:0;margin:0;padding:4px;list-style:none;max-height:320px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-lg)}
+ul.fleetres li{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer}
+ul.fleetres li:hover,ul.fleetres li:focus{background:var(--acc-soft);outline:none}ul.fleetres li.nopos{opacity:.6}
+ul.fleetres li>.muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.car .dir{position:absolute;inset:-7px;pointer-events:none}.car .dir::before{content:'';position:absolute;left:50%;top:0;transform:translateX(-50%);border:5px solid transparent;border-bottom:7px solid #16a34a;border-top:0}
 .car-wrap{background:none;border:0}
 .car{position:relative;width:30px;height:30px}
 .car .cic{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;border:2px solid #fff;color:#fff;background:#6b7280;box-shadow:0 1px 5px rgba(0,0,0,.4);box-sizing:border-box}

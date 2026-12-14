@@ -4,10 +4,10 @@
 // RGPD: não se envia o condutor nem as etiquetas de identificação; só matrícula, nome da viatura, posição e estado.
 
 const DEFAULT_URL = 'https://fleetapi-pt.cartrack.com/rest';
-const CACHE_MS = 30 * 1000; // /vehicles/status tem limite de 60 pedidos por minuto (conta inteira)
+const CACHE_MS = 8 * 1000; // /vehicles/status tem limite de 60 pedidos por minuto (conta inteira); o mapa pede a cada 10 s
 const DETAILS_MS = 60 * 60 * 1000; // ficha das viaturas (tipo, marca, modelo) muda pouco: 1 hora
 let cache = null; // { at, key, data }
-let details = null; // { at, key, map: Map(vehicle_id → { type, make, model }) }
+let details = null; // { at, key, map: Map(vehicle_id → { type, make, model, colour }) }
 
 // A Cartrack não diz o número de lugares: reconhece-se a carrinha de 9 lugares pelo tipo ou modelo (afinar com os dados reais)
 // e, em último caso, pela lista CARTRACK_VANS (matrículas separadas por vírgulas).
@@ -36,7 +36,7 @@ async function fleetDetails(base, key) {
       if (!r.ok) break;
       const rows = (await r.json())?.data;
       if (!Array.isArray(rows)) break;
-      for (const v of rows) map.set(v.vehicle_id, { type: v.vehicle_type ?? '', make: v.manufacturer ?? '', model: v.model ?? '' });
+      for (const v of rows) map.set(v.vehicle_id, { type: v.vehicle_type ?? '', make: v.manufacturer ?? '', model: v.model ?? '', colour: v.colour ?? '' });
       if (rows.length < 500) break;
     }
   } catch { /* sem ficha: segue só com o estado */ }
@@ -44,7 +44,7 @@ async function fleetDetails(base, key) {
   return map;
 }
 
-/** Estado mais recente das viaturas: [{ id, plate, name, kind, model, lat, lng, at, speed, ignition, idling, bearing, addr }]. */
+/** Estado mais recente das viaturas: [{ id, plate, name, kind, model, type, colour, lat, lng, at, speed, ignition, idling, bearing, addr }]. */
 export async function fleetStatus() {
   if (!fleetConfigured()) throw fail(503, 'A integração Cartrack ainda não está configurada (CARTRACK_USER e CARTRACK_KEY).');
   const base = (process.env.CARTRACK_URL || DEFAULT_URL).replace(/\/+$/, '');
@@ -75,7 +75,7 @@ export async function fleetStatus() {
       id: v.vehicle_id ?? v.registration ?? null,
       plate: v.registration ?? '',
       name: v.vehicle_name ?? '',
-      kind: isVan ? 'van' : 'car', model, type: d.type ?? '',
+      kind: isVan ? 'van' : 'car', model, type: d.type ?? '', colour: d.colour ?? '',
       lat: num(loc.latitude), lng: num(loc.longitude),
       at: loc.updated ?? v.event_ts ?? null,
       speed: num(v.speed), ignition: bool(v.ignition), idling: bool(v.idling), bearing: num(v.bearing),

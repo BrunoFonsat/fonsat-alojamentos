@@ -1049,7 +1049,7 @@ function viewDelegation(del) {
 // ---------- mapa geral ----------
 const MAP_OCC = [['', 'Toda a ocupação'], ['ok', 'Com camas livres'], ['full', 'Cheios'], ['over', 'Acima da lotação'], ['empty', 'Vazios'], ['unknown', 'Por confirmar']];
 // ---------- viaturas Cartrack no mapa (só master, em afinação desde 14/12/2026) ----------
-const FLEET_REFRESH = 60 * 1000;
+const FLEET_REFRESH = 10 * 1000; // tempo real: 6 pedidos/min (a Cartrack permite 60/min na conta)
 const FLEET_ST = { move: 'Em andamento', on: 'Ligada, parada', off: 'Desligada' };
 const fleetState = (v) => (v.ignition && !v.idling && (v.speed ?? 0) > 0 ? 'move' : v.ignition ? 'on' : 'off');
 /** «2026-12-14 16:48:03+00» / «…+00:00» → Date (ou null). */
@@ -1061,50 +1061,119 @@ const CAR_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="tr
 /** Carrinha de 9 lugares (SVG fixo). */
 const VAN_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="currentColor"><path d="M3 7a2 2 0 0 1 2-2h10.2a2 2 0 0 1 1.6.8l3.8 5A2 2 0 0 1 21 12v4a1 1 0 0 1-1 1h-1a2.5 2.5 0 0 1-5 0H9.5a2.5 2.5 0 0 1-5 0H4a1 1 0 0 1-1-1V7zm2 0v3.5h3V7H5zm4.5 0v3.5h3V7h-3zm4.5 0v3.5h4.2L15.6 7H14zM7 18.3a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6zm9.5 0a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6z"/></svg>';
 const FLEET_LABEL_ZOOM = 11; // a partir deste zoom (cidade) a matrícula aparece por baixo do carro
-/** Camada «Viaturas» no mapa: liga/desliga, atualiza a cada minuto enquanto o mapa estiver aberto. */
-function fleetLayer(m, bar) {
-  // carros muito juntos agrupam-se num círculo com o número
+const FLEET_GLIDE_MS = 2500;  // o carro desliza até à posição nova em vez de saltar
+/** Texto para pesquisar: sem acentos, minúsculas; matrícula também sem hífens. */
+const fleetKey = (v) => { const t = [v.plate, String(v.plate ?? '').replace(/[^A-Za-z0-9]/g, ''), v.name, v.model, v.type, v.colour, v.kind === 'van' ? 'carrinha van 9 lugares' : 'ligeiro carro'].join(' ');
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+const fleetMatch = (v, q) => q.split(/\s+/).filter(Boolean).every((w) => fleetKey(v).includes(w));
+const fleetIconHtml = (v, st, old) => `<div class="car c-${st}${old ? ' old' : ''}" title="${escHtml(`${v.plate} · ${FLEET_ST[st]}`)}">`
+  + (st === 'move' && v.bearing != null ? '<span class="dir"></span>' : '')
+  + `<span class="cic">${v.kind === 'van' ? VAN_SVG : CAR_SVG}</span><span class="cpl">${escHtml(v.plate || v.name || '?')}</span></div>`;
+function fleetPopup(v) {
+  const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000;
+  return h('div', { class: 'carpop' },
+    h('b', v.plate || '—'), v.name && v.name !== v.plate ? h('div', { class: 'muted small' }, v.name) : null,
+    h('div', { class: 'small' }, v.kind === 'van' ? 'Carrinha (9 lugares)' : 'Ligeiro', [v.model, v.colour, v.type].some(Boolean) ? h('span', { class: 'muted' }, ` · ${[v.model, v.colour, v.type].filter(Boolean).join(' · ')}`) : null),
+    h('div', h('span', { class: `dot c-${st}` }), ' ', FLEET_ST[st], st === 'move' && v.speed != null ? ` · ${v.speed} km/h` : ''),
+    h('div', { class: 'small' }, `Posição de ${fleetWhen(t)}`, old ? h('span', { class: 'warn-t' }, ' (há mais de 24 h)') : null),
+    v.addr ? h('div', { class: 'small muted' }, v.addr) : null);
+}
+/** Camada «Viaturas» no mapa: liga/desliga, atualiza a cada 10 s; os carros deslizam até à posição nova; pesquisa por matrícula, modelo ou cor. */
+function fleetLayer(m, bar, houses) {
+  // carros muito juntos agrupam-se num só carro com um número; ao aproximar, separam-se nos carros e carrinhas de cada um
   const layer = L.markerClusterGroup ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 36, spiderfyOnMaxZoom: true,
-    // agrupados: um só carro com um número pequeno; ao aproximar, separam-se nos carros e carrinhas de cada um
     iconCreateFunction: (c) => L.divIcon({ html: `<div class="car carcl"><span class="cic">${CAR_SVG}</span><b class="cn">${c.getChildCount()}</b></div>`,
       className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15] }) }) : L.layerGroup();
-  let timer = null;
+  const marks = new Map(); // id → { mk, v, html, anim }
+  let timer = null, last = [], first = true;
   const labels = () => m.getContainer().classList.toggle('car-labels', m.getZoom() >= FLEET_LABEL_ZOOM);
   m.on('zoomend', labels); labels();
   const info = h('span', { class: 'small muted', 'aria-live': 'polite' });
   const chk = h('input', { type: 'checkbox', checked: mem.fleetOn !== false });
+  // ver alojamentos, viaturas ou ambos no mesmo mapa
+  const chkH = h('input', { type: 'checkbox', checked: mem.housesOn !== false });
+  const applyH = () => { mem.housesOn = chkH.checked; remember(); if (chkH.checked) houses.addTo(m); else houses.remove(); };
+  chkH.addEventListener('change', applyH);
+  const q = h('input', { type: 'search', class: 'fleetq', placeholder: 'Pesquisar viatura: matrícula, modelo ou cor', 'aria-label': 'Pesquisar viatura', value: mem.fleetQ ?? '' });
+  const results = h('ul', { class: 'fleetres', hidden: true });
+  const visible = (mk) => !layer.getVisibleParent || layer.getVisibleParent(mk) === mk;
+  /** Desliza o marcador até ao destino (só se estiver à vista; agrupado ou longe, muda logo). */
+  const glide = (e, to) => {
+    if (e.anim) cancelAnimationFrame(e.anim);
+    const from = e.mk.getLatLng();
+    if (!visible(e.mk) || from.distanceTo(to) < 1 || from.distanceTo(to) > 20000) { e.mk.setLatLng(to); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / FLEET_GLIDE_MS), s = k * (2 - k); // abranda no fim
+      e.mk.setLatLng([from.lat + (to[0] - from.lat) * s, from.lng + (to[1] - from.lng) * s]);
+      e.anim = k < 1 && maps.includes(m) ? requestAnimationFrame(step) : null;
+    };
+    e.anim = requestAnimationFrame(step);
+  };
+  /** Seta do sentido da marcha: só roda, sem redesenhar o ícone. */
+  const turn = (e) => { const d = e.mk.getElement()?.querySelector('.dir'); if (d && e.v.bearing != null) d.style.transform = `rotate(${Math.round(e.v.bearing)}deg)`; };
+  const focus = (v) => {
+    const e = marks.get(v.id); if (!e) return;
+    const open = () => e.mk.openPopup();
+    if (layer.zoomToShowLayer) layer.zoomToShowLayer(e.mk, () => { if (m.getZoom() < 14) m.setView(e.mk.getLatLng(), 14); open(); });
+    else { m.setView(e.mk.getLatLng(), Math.max(m.getZoom(), 14)); open(); }
+  };
+  const showResults = () => {
+    const term = q.value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    mem.fleetQ = q.value; remember();
+    if (!term) { results.hidden = true; results.replaceChildren(); return; }
+    const hits = last.filter((v) => fleetMatch(v, term));
+    results.hidden = false;
+    results.replaceChildren(...(hits.length ? hits.slice(0, 30).map((v) => { const st = fleetState(v);
+      return h('li', { tabindex: 0, class: v.lat == null ? 'nopos' : '', onclick: () => focus(v), onkeydown: (ev) => { if (ev.key === 'Enter') focus(v); } },
+        h('span', { class: `dot c-${st}`, title: FLEET_ST[st] }), h('b', v.plate || '—'),
+        h('span', { class: 'muted small' }, [v.model, v.colour, v.kind === 'van' ? 'carrinha' : null].filter(Boolean).join(' · ') || v.name || ''),
+        h('span', { class: 'small' }, v.lat == null ? 'sem posição' : st === 'move' && v.speed != null ? `${v.speed} km/h` : FLEET_ST[st])); })
+      : [h('li', { class: 'muted' }, 'Nenhuma viatura corresponde.')]),
+      hits.length > 30 ? h('li', { class: 'muted small' }, `… e mais ${hits.length - 30}. Escreva mais para afinar.`) : null);
+  };
+  q.addEventListener('input', showResults);
   const load = async () => {
     if (!chk.checked) return;
-    info.textContent = 'A carregar viaturas…';
+    if (first) info.textContent = 'A carregar viaturas…';
     try {
       const r = await api('GET', '/api/frota');
       if (!maps.includes(m)) return;
-      layer.clearLayers();
-      const vs = r.vehicles.filter((v) => v.lat != null && v.lng != null);
-      for (const v of vs) {
-        const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000;
-        const ic = L.divIcon({ html: `<div class="car c-${st}${old ? ' old' : ''}" title="${escHtml(`${v.plate} · ${FLEET_ST[st]}`)}"><span class="cic">${v.kind === 'van' ? VAN_SVG : CAR_SVG}</span><span class="cpl">${escHtml(v.plate || v.name || '?')}</span></div>`,
-          className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] });
-        L.marker([v.lat, v.lng], { icon: ic, title: v.plate, zIndexOffset: 1000 }).bindPopup(h('div', { class: 'carpop' },
-          h('b', v.plate || '—'), v.name && v.name !== v.plate ? h('div', { class: 'muted small' }, v.name) : null,
-          h('div', { class: 'small' }, v.kind === 'van' ? 'Carrinha (9 lugares)' : 'Ligeiro', v.model || v.type ? h('span', { class: 'muted' }, ` · ${[v.model, v.type].filter(Boolean).join(' · ')}`) : null),
-          h('div', h('span', { class: `dot c-${st}` }), ' ', FLEET_ST[st], st === 'move' && v.speed != null ? ` · ${v.speed} km/h` : ''),
-          h('div', { class: 'small' }, `Posição de ${fleetWhen(t)}`, old ? h('span', { class: 'warn-t' }, ' (há mais de 24 h)') : null),
-          v.addr ? h('div', { class: 'small muted' }, v.addr) : null)).addTo(layer);
+      first = false; last = r.vehicles;
+      const seen = new Set();
+      for (const v of r.vehicles) {
+        if (v.lat == null || v.lng == null || v.id == null) continue;
+        seen.add(v.id);
+        const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000, html = fleetIconHtml(v, st, old);
+        let e = marks.get(v.id);
+        if (!e) {
+          const mk = L.marker([v.lat, v.lng], { icon: L.divIcon({ html, className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] }), title: v.plate, zIndexOffset: 1000 }).bindPopup(fleetPopup(v));
+          e = { mk, v, html, anim: null }; marks.set(v.id, e); layer.addLayer(mk);
+          mk.on('add', () => turn(e)); turn(e);
+        } else {
+          if (e.html !== html) { e.mk.setIcon(L.divIcon({ html, className: 'car-wrap', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] })); e.html = html; }
+          e.mk.setPopupContent(fleetPopup(v)); e.v = v; turn(e);
+          glide(e, [v.lat, v.lng]);
+        }
       }
-      const noPos = r.vehicles.length - vs.length;
-      info.textContent = `${vs.length} viatura${vs.length === 1 ? '' : 's'}${noPos ? ` · ${noPos} sem posição` : ''} · atualizado às ${new Date(r.fetchedAt).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}${r.stale ? ' (a Cartrack pediu para esperar: posições anteriores)' : ''}`;
+      for (const [id, e] of marks) if (!seen.has(id)) { layer.removeLayer(e.mk); marks.delete(id); }
+      const noPos = r.vehicles.length - seen.size;
+      const moving = r.vehicles.filter((v) => fleetState(v) === 'move').length;
+      info.textContent = `${seen.size} viatura${seen.size === 1 ? '' : 's'} · ${moving} em andamento${noPos ? ` · ${noPos} sem posição` : ''} · ${new Date(r.fetchedAt).toLocaleTimeString('pt-PT')}${r.stale ? ' (a Cartrack pediu para esperar: posições anteriores)' : ''}`;
+      if (q.value.trim()) showResults();
     } catch (e) { info.replaceChildren(h('span', { class: 'warn-t' }, e.message)); }
   };
   const apply = () => {
     mem.fleetOn = chk.checked; remember();
     if (chk.checked) { layer.addTo(m); load(); timer ??= setInterval(load, FLEET_REFRESH); } else { layer.remove(); clearInterval(timer); timer = null; info.textContent = ''; }
+    q.disabled = !chk.checked; if (!chk.checked) results.hidden = true;
   };
   chk.addEventListener('change', apply);
-  m.on('unload', () => { clearInterval(timer); timer = null; });
-  bar.replaceChildren(h('label', { class: 'chk' }, chk, ' Viaturas (Cartrack)'), h('button', { class: 'btn sm', type: 'button', onclick: load }, 'Atualizar'), info,
-    h('span', { class: 'legend' }, ...Object.entries(FLEET_ST).map(([k, l]) => h('span', h('span', { class: `dot c-${k}` }), l))), chip('', 'só master · em afinação'));
-  apply();
+  m.on('unload', () => { clearInterval(timer); timer = null; for (const e of marks.values()) if (e.anim) cancelAnimationFrame(e.anim); });
+  bar.replaceChildren(h('div', { class: 'fleetrow' }, h('span', { class: 'muted small' }, 'Mostrar:'), h('label', { class: 'chk' }, chkH, ' Alojamentos'), h('label', { class: 'chk' }, chk, ' Viaturas (Cartrack)'), h('span', { class: 'live', title: 'Atualiza a cada 10 segundos' }, 'ao vivo'), info,
+    h('span', { class: 'legend' }, ...Object.entries(FLEET_ST).map(([k, l]) => h('span', h('span', { class: `dot c-${k}` }), l))), chip('', 'só master · em afinação')),
+    h('div', { class: 'fleetsearch' }, q, results));
+  applyH(); apply();
 }
 function viewMap() {
   const del = seesAll() ? mem.mapDel : user.delegation;
@@ -1150,7 +1219,7 @@ function viewMap() {
     group.addLayers ? group.addLayers(pinsFor(list)) : pinsFor(list).forEach((mk) => mk.addTo(group));
     if (group.getLayers().length) m.fitBounds(group.getBounds().pad(0.15), { maxZoom: 14 });
     showMissing();
-    if (fleetBar) fleetLayer(m, fleetBar);
+    if (fleetBar) fleetLayer(m, fleetBar, group);
     const alive = () => maps.includes(m);
     geocodeMissing(list, (x) => { group.addLayer(pinFor(x)); m.fitBounds(group.getBounds().pad(0.15), { maxZoom: 14 }); },
       (i, n) => { status.textContent = n ? `A localizar alojamentos no mapa pela morada… ${i} de ${n}` : ''; if (!n) showMissing(); }, alive);
