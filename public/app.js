@@ -1591,7 +1591,7 @@ function fleetBody(d, from, to, sec) {
     const list = [...groups.entries()].map(([p, trips]) => ({ p, trips, km: trips.reduce((s, t) => s + t.km, 0) }))
       .filter((g) => g.km >= minKm && (!q || plain(`${g.p} ${veh(g.p).model}`).includes(q))).sort((a, b) => b.trips.length - a.trips.length || b.km - a.km);
     add(filters('Filtrar por matrícula ou modelo'),
-      h('p', { class: 'muted small' }, 'Viagens em que o motorista não passou o identificador da Cartrack (o cartão de motorista, que não é o cartão de combustível): não se sabe quem conduzia (problema em caso de multa). Abra a viatura para ver cada viagem e a rota.'),
+      h('p', { class: 'muted small' }, 'Viagens em que o motorista não passou o identificador da Cartrack (o cartão de motorista).'),
       NC.trips.length < NC.total ? alert('warn', `Mostram-se as ${NC.trips.length} viagens mais recentes de ${NC.total}. Escolha um período mais curto para ver todas.`) : null,
       list.length ? h('div', { class: 'fvgroups' }, list.map((g, gi) => h('details', { class: 'panel fold', open: list.length === 1 || (gi === 0 && !!q) },
         h('summary', { class: 'fvgsum' }, h('b', g.p), h('span', { class: 'muted small fvcol-sub' }, veh(g.p).model || ''), h('span', { class: 'fvcol-n' }, chip('bad', `${g.trips.length} viage${g.trips.length === 1 ? 'm' : 'ns'}`)), h('span', { class: 'muted small fvcol-km' }, `${num(g.km, 0)} km`)),
