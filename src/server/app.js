@@ -4,6 +4,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
+import { extractContract as claudeExtract, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -58,7 +59,7 @@ async function geocode(address) {
 }
 const dayBefore = (d) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
 
-export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE === 'true' || !!process.env.VERCEL } = {}) {
+export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE === 'true' || !!process.env.VERCEL, extractContract = process.env.ANTHROPIC_API_KEY ? claudeExtract : null } = {}) {
   async function requireUser(req) {
     const s = await sessionFrom(db, req);
     if (!s) throw new HttpError(401, 'Sessão terminada. Entre de novo.');
@@ -114,7 +115,8 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const investments = (await db.all(`SELECT * FROM investments WHERE house_id IN ${inIds} ORDER BY house_id, date DESC, id DESC`)).map(parse);
     const graces = (await db.all(`SELECT * FROM graces WHERE house_id IN ${inIds} ORDER BY house_id, start_date DESC, id DESC`)).map(parse);
     const rentHist = await rentHistory(inIds);
-    const extra = { assets, investments, graces, rentHist, catalog: { assetCats: ASSET_CATS, conditions: CONDITIONS, invCats: INV_CATS } };
+    const files = await db.all(`SELECT id,house_id,kind,name,mime,size,at,user_name FROM house_files WHERE house_id IN ${inIds} ORDER BY house_id, id DESC`);
+    const extra = { assets, investments, graces, rentHist, files, features: { contractAI: !!extractContract }, catalog: { assetCats: ASSET_CATS, conditions: CONDITIONS, invCats: INV_CATS } };
     if (isDiretor(u)) {
       // RGPD: o diretor só precisa de saber quem está alojado (nome, profissão, entrada, quarto) — sem telefones, empresa, motivos nem listas semanais
       const used = new Set(stays.map((s) => s.worker_id));
@@ -311,6 +313,43 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       }
     });
     return dirSettings();
+  }
+  // ---------- contrato: leitura com IA (sugestões) e ficheiro guardado no alojamento ----------
+  /** Valida o ficheiro enviado em base64 (PDF ou imagem, máx. 3 MB). */
+  function contractFile(body) {
+    const mime = String(body?.mime ?? '');
+    if (!CONTRACT_MIMES.includes(mime)) throw new HttpError(422, 'O contrato tem de ser PDF ou imagem (JPG, PNG ou WebP).');
+    const data = String(body?.data ?? '');
+    if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new HttpError(422, 'Ficheiro inválido.');
+    const buf = Buffer.from(data, 'base64');
+    if (buf.length > CONTRACT_MAX_BYTES) throw new HttpError(413, 'Ficheiro demasiado grande (máximo 3 MB).');
+    const name = String(body?.name ?? '').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim().slice(0, 120) || (mime === 'application/pdf' ? 'contrato.pdf' : 'contrato.jpg');
+    return { mime, data, buf, name };
+  }
+  async function readContract(u, body) {
+    if (readOnly(u)) throw new HttpError(403, 'Perfil só de leitura.');
+    if (!extractContract) throw new HttpError(503, 'A leitura automática de contratos não está configurada.');
+    const f = contractFile(body);
+    if (!rateLimit(`contrato:${u.id}`, 30, 60 * 60_000)) throw new HttpError(429, 'Demasiadas leituras de contratos. Tente daqui a uma hora.');
+    try { return await extractContract({ mime: f.mime, data: f.data }); }
+    catch (e) { console.error(JSON.stringify({ level: 'error', msg: 'contrato: leitura falhou', err: e.message })); throw new HttpError(e.status === 422 ? 422 : 502, e.status === 422 ? e.message : 'Não foi possível ler o contrato agora. Tente outra vez ou preencha os dados à mão.'); }
+  }
+  async function saveContractFile(u, id, body) {
+    const f = contractFile(body);
+    return db.tx(async (t) => {
+      const hx = await houseInScope(t, u, id);
+      const r = await t.run('INSERT INTO house_files(house_id,kind,name,mime,size,data,at,user_id,user_name) VALUES(?,?,?,?,?,?,?,?,?)', [hx.id, 'contrato', f.name, f.mime, f.buf.length, f.buf, new Date().toISOString(), u.id, u.name]);
+      await audit(t, u, { entity: 'house', id: hx.id, house_id: hx.id, delegation: hx.delegation, action: 'create', summary: `Contrato «${f.name}» anexado a «${hx.name}»`, after: { file: f.name, size: f.buf.length } });
+      return { id: r.lastInsertRowid };
+    });
+  }
+  /** Descarrega um ficheiro: quem vê o alojamento vê o contrato. */
+  async function sendHouseFile(u, res, fileId) {
+    const f = await db.get('SELECT f.*, h.delegation FROM house_files f JOIN houses h ON h.id=f.house_id WHERE f.id=?', [Number(fileId)]);
+    if (!f || !(seesAll(u) || u.delegation === f.delegation)) throw new HttpError(404, 'Ficheiro inexistente.');
+    const buf = Buffer.from(f.data);
+    res.writeHead(200, { 'Content-Type': f.mime, 'Content-Disposition': `inline; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'Content-Length': buf.length, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin', 'X-Frame-Options': 'DENY' }); // só PDF/imagens (validado ao gravar); sem a CSP da página, que estraga o leitor de PDF do browser
+    res.end(buf);
   }
   async function houseInScope(t, u, id) {
     const h = await t.get('SELECT * FROM houses WHERE id=?', [Number(id)]);
@@ -1210,6 +1249,11 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (m === 'POST' && p === '/api/excel/previsualizar') return send(res, 200, await excelPlan(u, await readJson(req)));
     if (m === 'POST' && p === '/api/excel/importar') return send(res, 200, await excelImport(u, await readJson(req)));
     if (m === 'PUT' && p === '/api/houses') return send(res, 200, await saveHouse(u, await readJson(req)));
+    if (m === 'POST' && p === '/api/contrato/ler') return send(res, 200, await readContract(u, await readJson(req)));
+    const cf = /^\/api\/houses\/(\d+)\/contrato$/.exec(p);
+    if (cf && m === 'POST') return send(res, 200, await saveContractFile(u, cf[1], await readJson(req)));
+    const fl = /^\/api\/ficheiros\/(\d+)$/.exec(p);
+    if (fl && m === 'GET') return sendHouseFile(u, res, fl[1]);
     if (m === 'POST' && /^\/api\/houses\/\d+\/delete$/.test(p)) { await deleteHouse(u, p.split('/')[3], await readJson(req)); return send(res, 200, { ok: true }); }
     const rp = /^\/api\/houses\/(\d+)\/(responsible|checkin)$/.exec(p);
     if (rp && m === 'PUT' && rp[2] === 'responsible') return send(res, 200, await setResponsible(u, rp[1], await readJson(req)));

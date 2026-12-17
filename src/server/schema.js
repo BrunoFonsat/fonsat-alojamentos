@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS graces(
   investment_id INTEGER REFERENCES investments(id), inv_pending INTEGER NOT NULL DEFAULT 0 CHECK(inv_pending IN (0,1)),
   void INTEGER NOT NULL DEFAULT 0 CHECK(void IN (0,1)), hist TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS graces_house ON graces(house_id);
+-- ficheiros do alojamento (contrato): guardados na BD; nada se apaga, o mais recente é o atual
+CREATE TABLE IF NOT EXISTS house_files(
+  id INTEGER PRIMARY KEY, house_id INTEGER NOT NULL REFERENCES houses(id), kind TEXT NOT NULL DEFAULT 'contrato',
+  name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, at TEXT NOT NULL, user_id INTEGER, user_name TEXT);
+CREATE INDEX IF NOT EXISTS house_files_house ON house_files(house_id);
 `;
 
 /** Património (bens nos alojamentos), investimentos (obras) e carências de renda. */

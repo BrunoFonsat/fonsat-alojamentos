@@ -455,6 +455,79 @@ function roomsEditor(onChange) {
   sync();
   return { el, rows: () => rows().filter((r) => r.name) };
 }
+/** Contrato do novo alojamento: anexa o PDF/fotografia e, com a leitura automática ligada, sugere proprietário, renda, caução, morada e datas.
+ * Cada sugestão fica destacada até ser confirmada (✓) ou corrigida; só depois se pode criar o alojamento. O ficheiro é guardado com o alojamento. */
+const CONTRACT_MAX = 3 * 1024 * 1024;
+const CONTRACT_LABEL = { owner_name: 'Proprietário', rent: 'Aluguer mensal', deposit_amount: 'Caução', address: 'Morada', contract_start: 'Início do contrato', contract_end: 'Fim do contrato' };
+const b64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
+/** Ficheiro → { name, mime, data (base64) }. Fotografias são reduzidas (máx. 2000 px, JPEG) para caberem no limite. */
+async function prepContract(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > CONTRACT_MAX) throw new Error('O PDF tem mais de 3 MB. Comprima-o ou envie fotografias das páginas principais.');
+    return { name: file.name, mime: file.type, data: b64(await file.arrayBuffer()) };
+  }
+  if (!file.type.startsWith('image/')) throw new Error('Escolha um PDF ou uma fotografia do contrato.');
+  let img; try { img = await createImageBitmap(file); } catch { throw new Error('Não foi possível abrir esta fotografia. Use JPG ou PNG (no iPhone: Definições → Câmara → Formatos → Mais compatível).'); }
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  if (blob.size > CONTRACT_MAX) throw new Error('A fotografia é demasiado grande, mesmo reduzida.');
+  return { name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', data: b64(await blob.arrayBuffer()) };
+}
+function contractImport(getForm) {
+  const ai = !!D.features?.contractAI;
+  let prepared = null;
+  const pending = new Set();
+  const status = h('div', { class: 'ctr-status', 'aria-live': 'polite' });
+  const input = h('input', { type: 'file', accept: 'application/pdf,image/*', hidden: true, onchange: () => { if (input.files[0]) load(input.files[0]); input.value = ''; } });
+  const btn = h('button', { type: 'button', class: 'btn', onclick: () => input.click() }, icon('enter'), ai ? 'Importar contrato (PDF ou foto)' : 'Anexar contrato (PDF ou foto)');
+  const clear = () => {
+    pending.clear();
+    getForm().querySelectorAll('.f.sug, .f.sug-ok').forEach((l) => l.classList.remove('sug', 'sug-ok'));
+    getForm().querySelectorAll('.sugnote').forEach((n) => n.remove());
+  };
+  const confirm = (inp, edited) => {
+    if (!pending.delete(inp)) return;
+    const l = inp.closest('.f'); l.classList.remove('sug'); l.classList.add('sug-ok');
+    l.querySelector('.sugnote')?.replaceChildren(edited ? '✎ Corrigido por si' : '✓ Confirmado');
+  };
+  const suggest = (k, { value, quote }) => {
+    const inp = getForm().querySelector(`[name=${k}]`); if (!inp) return;
+    inp.value = typeof value === 'number' ? String(value).replace('.', ',') : value;
+    const l = inp.closest('.f'); l.classList.add('sug');
+    const ok = h('button', { type: 'button', class: 'btn sm', onclick: () => confirm(inp, false) }, '✓ Confirmar');
+    l.append(h('span', { class: 'sugnote' }, h('span', h('b', 'Do contrato'), quote ? ` — «${quote}»` : ''), ok));
+    pending.add(inp);
+    inp.addEventListener('input', () => confirm(inp, true), { once: true });
+  };
+  async function load(file) {
+    clear(); prepared = null; btn.disabled = true;
+    status.replaceChildren(h('span', { class: 'muted' }, ai ? 'A ler o contrato… (pode demorar até um minuto)' : 'A preparar o ficheiro…'));
+    try {
+      prepared = await prepContract(file);
+      if (!ai) { status.replaceChildren(alert('ok', `«${prepared.name}» anexado: fica guardado com o alojamento.`)); return; }
+      const r = await api('POST', '/api/contrato/ler', prepared);
+      const keys = Object.keys(CONTRACT_LABEL).filter((k) => r.fields?.[k]);
+      keys.forEach((k) => suggest(k, r.fields[k]));
+      const miss = Object.keys(CONTRACT_LABEL).filter((k) => !r.fields?.[k]).map((k) => CONTRACT_LABEL[k]);
+      status.replaceChildren(
+        alert(keys.length ? 'ok' : 'warn', keys.length
+          ? `«${prepared.name}»: ${keys.length} campo${keys.length === 1 ? '' : 's'} sugerido${keys.length === 1 ? '' : 's'} (a amarelo). Confirme (✓) ou corrija cada um antes de criar.${miss.length ? ` Não encontrado: ${miss.join(', ')}.` : ''}`
+          : `Não foi possível tirar dados de «${prepared.name}». Preencha à mão; o ficheiro fica guardado com o alojamento.`),
+        r.notes ? h('p', { class: 'help' }, `Nota da leitura: ${r.notes}`) : '');
+      getForm().querySelector('.f.sug input')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch (e) {
+      if (e.status === 401) { user = null; render(); return; }
+      status.replaceChildren(alert('bad', prepared ? `${e.message} O ficheiro fica na mesma guardado com o alojamento.` : e.message));
+    } finally { btn.disabled = false; }
+  }
+  const el = h('div', { class: 'full ctr-imp' },
+    h('h3', 'Contrato'),
+    h('p', { class: 'help' }, ai ? 'Opcional. A aplicação lê o contrato e sugere proprietário, renda, caução, morada e datas. As sugestões ficam a amarelo: confirme ou corrija cada uma. O nome do alojamento é sempre escolhido por si.' : 'Opcional. O contrato fica guardado com o alojamento.'),
+    h('div', { class: 'inl wrap' }, btn, input), status);
+  return { el, pending: () => [...pending], file: () => prepared };
+}
 function houseForm(x, delegation, d) {
   const v = (k, def = '') => x?.[k] ?? def;
   const box = msgBox();
@@ -466,16 +539,23 @@ function houseForm(x, delegation, d) {
     if (rs.length) { capIn.value = rs.reduce((a, r) => a + (r.beds || 0), 0); roomsIn.value = rs.length; }
   });
   const needCode = false; // o código do gestor deixou de existir
+  const ctr = x ? null : contractImport(() => f);
   const f = h('form', { class: 'form', onsubmit: async (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(f));
     for (const k of ['deposit_available', 'deducts', 'active']) b[k] = f.querySelector(`[name=${k}]`).checked ? 1 : 0;
+    const left = ctr?.pending() ?? [];
+    if (left.length) { box.replaceChildren(alert('bad', `Confirme (✓) ou corrija os campos do contrato destacados a amarelo (${left.length} por confirmar).`)); left[0].focus(); return; }
     let r;
     try { r = await api('PUT', '/api/houses', { ...(x ? { id: x.id } : {}), ...b, ...(editor ? { room_list: editor.rows() } : {}) }); }
     catch (err) { if (err.status === 401) { user = null; render(); return; } box.replaceChildren(alert('bad', err.message)); return; }
     // tenta logo pôr o pino pela morada (se a casa ainda não tiver)
     await reload();
     const hx = house(x?.id ?? r.id); let geo = '';
+    if (ctr?.file()) {
+      try { await api('POST', `/api/houses/${r.id}/contrato`, ctr.file()); await reload(); geo += ' Contrato guardado.'; }
+      catch (err) { geo += ` O contrato não foi guardado (${err.message}); anexe-o na ficha, em «Dados».`; }
+    }
     if (hx && hx.lat == null && hx.address) {
       try { Object.assign(hx, await api('POST', `/api/houses/${hx.id}/geocode`)); geoFailed.delete(hx.id); geo = ' Localizada no mapa pela morada.'; }
       catch (err) { geoFailed.set(hx.id, err.message); geo = ` ${err.message}`; }
@@ -484,6 +564,7 @@ function houseForm(x, delegation, d) {
     d?.close();
     if (!x) location.hash = `#/casa/${r.id}`; else render();
   } },
+  ctr ? ctr.el : null,
   h('h3', 'Identificação'),
   field('Nome do piso *', h('input', { name: 'name', value: v('name'), required: true, maxlength: 120 }), 'Único. A importação de Excel reconhece o alojamento por este nome.'),
   field('Código', h('input', { name: 'code', value: v('code'), maxlength: 20, placeholder: 'ex.: AS-001' }), 'Opcional. Único.'),
@@ -1436,8 +1517,26 @@ function tabDataMain(x, c) {
       x.building ? [h('dt', 'Edifício'), h('dd', x.building, ...floorsOf(x).filter((y) => y.id !== x.id).flatMap((y, i) => [i ? ', ' : ' · outros andares: ', h('a', { href: `#/casa/${y.id}` }, y.name)]))] : null,
       h('dt', 'Aluguer'), h('dd', eur(x.rent), x.rent_due_day ? h('span', { class: 'muted' }, ` · vence a dia ${x.rent_due_day}`) : null), h('dt', 'Despesas fixas'), h('dd', eur(x.fixed_expenses)),
       h('dt', 'Lotação'), h('dd', `${x.capacity ?? '—'} camas${x.rooms != null ? ` · ${x.rooms} quartos` : ''}${roomsOf(x.id).length ? ' (soma dos quartos)' : ''}`),
-      x.notes ? [h('dt', 'Notas'), h('dd', x.notes)] : null),
-    W(h('div', { class: 'sp' }, h('button', { class: 'btn', onclick: () => openHouseForm(x) }, icon('edit'), 'Editar dados'))));
+      x.notes ? [h('dt', 'Notas'), h('dd', x.notes)] : null,
+      h('dt', 'Contrato (ficheiro)'), h('dd', contractLinks(x))),
+    W(h('div', { class: 'sp inl wrap' }, h('button', { class: 'btn', onclick: () => openHouseForm(x) }, icon('edit'), 'Editar dados'), attachContractBtn(x))));
+}
+/** Ficheiros do contrato: o mais recente primeiro; os anteriores ficam («nada se apaga»). */
+function contractLinks(x) {
+  const fs = (D.files ?? []).filter((f) => f.house_id === x.id);
+  if (!fs.length) return h('span', { class: 'muted' }, 'sem ficheiro');
+  const link = (f) => h('a', { href: `/api/ficheiros/${f.id}`, target: '_blank', rel: 'noopener' }, f.name);
+  return h('span', link(fs[0]), h('span', { class: 'muted small' }, ` · ${dateLabel(f0date(fs[0]))}${fs[0].user_name ? ` · ${fs[0].user_name}` : ''}`),
+    fs.length > 1 ? h('details', { class: 'fold' }, h('summary', h('span', { class: 'small' }, `Versões anteriores (${fs.length - 1})`)), h('ul', fs.slice(1).map((f) => h('li', link(f), h('span', { class: 'muted small' }, ` · ${dateLabel(f0date(f))}`))))) : null);
+}
+const f0date = (f) => String(f.at).slice(0, 10);
+function attachContractBtn(x) {
+  const input = h('input', { type: 'file', accept: 'application/pdf,image/*', hidden: true, onchange: async () => {
+    const file = input.files[0]; input.value = ''; if (!file) return;
+    await act(async () => api('POST', `/api/houses/${x.id}/contrato`, await prepContract(file)), 'Contrato anexado.');
+    render();
+  } });
+  return h('span', h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, icon('enter'), (D.files ?? []).some((f) => f.house_id === x.id) ? 'Substituir contrato' : 'Anexar contrato'), input);
 }
 function tabHistory(x) {
   const history = D.stays.filter((st) => st.house_id === x.id);

@@ -351,3 +351,12 @@ ul.floors .cnote{border:0;margin:0 0 0 auto;padding:0;font-size:11.5px}
 .tag2.deduct .ib{display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;border:1.5px solid currentColor;font:700 9px/1 Georgia,serif;font-style:italic}
 .dpop{margin:0;font-size:12.5px;padding:8px 10px;cursor:default;animation:fade-up .18s ease-out}
 @media (max-width:560px){.dpop{font-size:11.5px;padding:7px 9px}.dpop svg{display:none}}
+
+/* contrato importado: sugestões por confirmar (amarelo) e confirmadas (verde) */
+.ctr-imp{border:1px dashed var(--line);border-radius:var(--r);padding:12px 14px;background:var(--panel-2)}
+.ctr-imp h3{margin-top:0}
+.ctr-status:empty{display:none}.ctr-status{margin-top:8px}
+.f.sug input{background:var(--warn-soft);border-color:var(--warn)}
+.f.sug-ok input{border-color:var(--ok)}
+.sugnote{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mut);margin-top:4px}
+.f.sug .sugnote{color:var(--warn)}.f.sug-ok .sugnote{color:var(--ok)}
