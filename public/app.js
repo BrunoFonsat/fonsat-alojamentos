@@ -1793,6 +1793,11 @@ function fuelBody(d, reload, openRoute) {
         : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
   }
   if (mem.fuTab === 'associar') {
+    // sugestões fortes: ≥ 3 abastecimentos e ≥ 80% coincidem com a centralina da mesma viatura → associar em lote, com revisão
+    const strong = toLink.filter((s) => s.plate && s.hits >= 3 && s.hits / s.of >= 0.8);
+    if (strong.length) add(h('div', { class: 'toolbar' },
+      h('button', { class: 'btn pri sm', type: 'button', onclick: () => bulkLinkDialog(strong, reload) }, `Associar sugestões fortes (${strong.length})`),
+      h('span', { class: 'small muted' }, `Cartões em que pelo menos 80% dos abastecimentos coincidem com a centralina de uma viatura (${strong.reduce((n, s) => n + s.of, 0)} abastecimentos). Revê a lista antes de confirmar.`)));
     add(h('p', { class: 'muted small' }, 'Cartões genéricos ou administrativos sem viatura associada nesta data. A sugestão vem dos abastecimentos da Cartrack à mesma hora com litros parecidos; confirme ou escolha outra. A associação vale a partir da data indicada (ao trocar o cartão de carro, registe a nova associação com a data da troca).'),
       toLink.length ? table(['Cartão', { t: 'Abastec.', n: true }, 'Sugestão', 'Associar'], toLink.map((s) => {
         const mine = R.filter((r) => r.label === s.label && r.status === 'por_associar');
@@ -1846,6 +1851,33 @@ function fuelBody(d, reload, openRoute) {
       h('span', { class: 'fvgrow' }), fuelPane.importBtn ?? null),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
+}
+/** Associar em lote as sugestões fortes (cartão genérico → viatura da frota, desde o primeiro abastecimento que coincide). */
+function bulkLinkDialog(list, reload) {
+  const rows = list.map((s) => ({ s, cb: h('input', { type: 'checkbox', checked: true, 'aria-label': `Associar ${s.label} a ${s.plate}` }) }));
+  const out = h('div', { 'aria-live': 'polite' });
+  const count = h('span');
+  const upd = () => { count.textContent = `Associar ${rows.filter((r) => r.cb.checked).length} cartões`; };
+  for (const r of rows) r.cb.onchange = upd;
+  const go = h('button', { class: 'btn pri', type: 'button', onclick: async () => {
+    const sel = rows.filter((r) => r.cb.checked);
+    if (!sel.length) return;
+    go.disabled = true; let ok = 0; const bad = [];
+    for (const { s } of sel) {
+      out.replaceChildren(h('p', { class: 'small muted' }, `A associar ${ok + bad.length + 1} de ${sel.length}…`));
+      try { await api('POST', '/api/frota/combustivel/cartao', { label: s.label, type: 'frota', plate: s.plate, since: s.since }); ok++; } catch (e) { bad.push(`${s.label}: ${e.message}`); }
+    }
+    dlg.close();
+    flash = { kind: bad.length ? 'warn' : 'ok', text: `${ok} cartões associados.${bad.length ? ` Falharam ${bad.length}: ${bad.join('; ')}` : ' Os abastecimentos destes cartões passam a ser conferidos com a centralina.'}`, at: Date.now() };
+    fuCache = null; reload(); render();
+  } }, count);
+  upd();
+  const dlg = dialog('Associar sugestões fortes', h('div',
+    h('p', { class: 'small muted' }, 'Cada cartão fica associado à viatura sugerida a partir da data do primeiro abastecimento que coincide. Desmarque os que não concordar; pode sempre alterar depois em «Cartões» (fica no histórico). Dois cartões na mesma viatura pode ser troca de cartão a meio do mês ou um cartão a abastecer outro carro.'),
+    table(['', 'Cartão', 'Viatura', { t: 'Coincidem', n: true }, 'Desde'], rows.map(({ s, cb }) => h('tr', h('td', cb), h('td', h('b', s.label)), h('td', h('b', s.plate), h('div', { class: 'muted small' }, s.model || ''),
+      (() => { const o = list.filter((y) => y.plate === s.plate && y.label !== s.label).map((y) => y.label); return o.length ? chip('warn', `mesma viatura que ${o.join(', ')} — verificar`) : null; })()),
+      td(`${s.hits} de ${s.of}`, true), td(dateLabel(s.since))))),
+    out, h('div', { class: 'toolbar' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
 }
 function fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn) {
   return table(['Data / hora', 'Cartão', 'Viatura', 'Posto', 'Produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, { t: '€', n: true }, 'Estado', ''], rows.map((r) => h('tr',
