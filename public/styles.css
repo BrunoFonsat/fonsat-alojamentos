@@ -1,4 +1,6 @@
 /* Fonsat · Alojamentos — tema claro/escuro (html[data-theme]), layout com menu lateral */
+/* O atributo hidden (usado pela pesquisa) tem de vencer o display dos componentes, ex. .card{display:flex} */
+[hidden]{display:none!important}
 :root{
   --bg:#f3f5f7;--panel:#fff;--panel-2:#f8fafb;--ink:#17212b;--mut:#687684;--line:#e3e8ed;
   --acc:#0d857f;--acc-ink:#fff;--acc-soft:#e1f2f0;

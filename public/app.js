@@ -849,7 +849,9 @@ function passFilter(x) {
   const st = statusOf(x);
   return { ativas: x.active, livres: st === 'ok', cheias: st === 'full', excedidas: st === 'over', vazias: st === 'empty', porconfirmar: st === 'unknown', inativas: !x.active, todas: true }[mem.filter] ?? true;
 }
-const searchKey = (x) => `${x.code} ${x.name} ${x.building} ${x.region} ${x.address}`.toLowerCase();
+/** Texto para pesquisar: sem acentos e em minúsculas («gijon» encontra «Gijón»). */
+const plain = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const searchKey = (x) => plain(`${x.code ?? ''} ${x.name ?? ''} ${x.building ?? ''} ${x.region ?? ''} ${x.address ?? ''}`);
 /** Alojamento que a empresa paga mas desconta aos funcionários: tarja na ficha e etiqueta no cartão (o custo conta na mesma). */
 const DEDUCT_TXT = 'A empresa paga este alojamento, mas desconta o valor aos funcionários alojados.';
 const deductBanner = (x) => (x.deducts ? h('div', { class: 'alert info deduct', role: 'note' }, icon('users'), h('span', h('b', 'Desconta dos funcionários. '), DEDUCT_TXT)) : null);
@@ -939,7 +941,7 @@ function viewDelegation(del) {
   const inactiveN = all.filter((x) => !x.active).length;
   const content = h('div', mem.view === 'list' ? (list.length ? houseTable(list) : null) : h('div', { class: 'grid' }, groupByBuilding(list).map((it) => (it.floors ? buildingCard(it) : houseCard(it.house)))),
     list.length ? null : h('p', { class: 'muted' }, 'Nenhum alojamento com estes filtros.'));
-  const applySearch = () => { const q = mem.q.trim().toLowerCase(); content.querySelectorAll('[data-q]').forEach((el) => { el.hidden = !!q && !el.dataset.q.includes(q); }); };
+  const applySearch = () => { const q = plain(mem.q.trim()); content.querySelectorAll('[data-q]').forEach((el) => { el.hidden = !!q && !el.dataset.q.includes(q); }); };
   const search = h('input', { type: 'search', value: mem.q, placeholder: 'Procurar alojamento, região ou morada', 'aria-label': 'Procurar', oninput: (e) => { mem.q = e.target.value; remember(); applySearch(); } });
   mounts.push(applySearch);
   const sel = (key, opts, label) => h('select', { 'aria-label': label, onchange: (e) => { mem[key] = e.target.value; remember(); render(); } }, opts.map(([v, l]) => h('option', { value: v, selected: mem[key] === v }, l)));
