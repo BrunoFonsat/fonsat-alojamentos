@@ -36,7 +36,22 @@ Extrai só o que está escrito no contrato; nunca inventes. Se um dado não esti
 - quote: o excerto curto do contrato (até 120 caracteres) em que te baseaste, tal como está escrito; null se value for null.
 - notes: avisos curtos em português de Portugal (cálculos feitos, ambiguidades, páginas ilegíveis); null se não houver.`;
 
-const fail = (msg, status) => Object.assign(new Error(msg), { status });
+const fail = (msg, status) => Object.assign(new Error(msg), { status, ours: true });
+/** Erro da leitura → { status, msg } para mostrar ao utilizador: diz a causa (créditos, chave, modelo…) sem detalhes sensíveis. */
+export function readFailure(e) {
+  if (e?.ours) return { status: e.status, msg: e.message };
+  const st = Number(e?.status) || 0; const code = String(e?.code ?? e?.error?.code ?? e?.error?.type ?? e?.type ?? '');
+  const prov = e instanceof OpenAI.APIError ? 'OpenAI' : e instanceof Anthropic.APIError ? 'Anthropic' : 'IA';
+  const why = st === 401 ? `a chave da ${prov} é inválida ou foi apagada (confirme a variável no Vercel)`
+    : /insufficient_quota|billing|credit/i.test(`${code} ${e?.message}`) ? `a conta da ${prov} não tem créditos ou falta o meio de pagamento`
+    : st === 429 ? `a ${prov} está a limitar pedidos; tente daqui a um minuto`
+    : st === 403 || st === 404 || /model/i.test(code) ? `a conta da ${prov} não tem acesso ao modelo de leitura`
+    : st === 400 ? `a ${prov} recusou o pedido${code ? ` (${code})` : ''}`
+    : st >= 500 ? `o serviço da ${prov} está com problemas; tente outra vez`
+    : /timeout|timed out|ETIMEDOUT|ECONN|fetch failed/i.test(`${e?.name} ${e?.message}`) ? `não houve resposta da ${prov} a tempo; tente outra vez`
+    : `erro inesperado${code || st ? ` (${code || st})` : ''}`;
+  return { status: 502, msg: `Não foi possível ler o contrato: ${why}. Pode preencher os dados à mão.` };
+}
 const parseOut = (txt) => { try { return cleanExtraction(JSON.parse(txt)); } catch { throw fail('Não foi possível ler a resposta. Tente outra vez ou preencha à mão.', 502); } };
 
 /** Função de leitura conforme a chave configurada (null = leitura desligada: o botão só anexa o ficheiro). */

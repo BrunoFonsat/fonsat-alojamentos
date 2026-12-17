@@ -4,7 +4,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
-import { contractReader, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
+import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus } from './cartrack.js';
 import { fleetSummary, fleetRoute } from './frota.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
@@ -334,7 +334,10 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     const f = contractFile(body);
     if (!rateLimit(`contrato:${u.id}`, 30, 60 * 60_000)) throw new HttpError(429, 'Demasiadas leituras de contratos. Tente daqui a uma hora.');
     try { return await extractContract({ mime: f.mime, data: f.data }); }
-    catch (e) { console.error(JSON.stringify({ level: 'error', msg: 'contrato: leitura falhou', err: e.message })); throw new HttpError(e.status === 422 ? 422 : 502, e.status === 422 ? e.message : 'Não foi possível ler o contrato agora. Tente outra vez ou preencha os dados à mão.'); }
+    catch (e) {
+      console.error(JSON.stringify({ level: 'error', msg: 'contrato: leitura falhou', status: e?.status ?? null, code: e?.code ?? e?.error?.code ?? null, err: String(e?.message ?? e).replace(/sk-[A-Za-z0-9_*-]+/g, 'sk-…') }));
+      const f = readFailure(e); throw new HttpError(f.status, f.msg);
+    }
   }
   async function saveContractFile(u, id, body) {
     const f = contractFile(body);

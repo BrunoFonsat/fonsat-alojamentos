@@ -7,7 +7,7 @@ import path from 'node:path';
 import { openDb } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
 import { upsertUser } from '../src/server/auth.js';
-import { cleanExtraction, contractReader, extractClaude, extractOpenAI } from '../src/server/contrato.js';
+import { cleanExtraction, contractReader, extractClaude, extractOpenAI, readFailure } from '../src/server/contrato.js';
 
 process.env.ALOJ_LOGIN_MAX = '1000';
 const PW = 'Teste-Aloj-2026!';
@@ -84,7 +84,7 @@ test('contrato: falha da leitura dá mensagem clara (sem detalhes internos)', as
   try {
     const g = await client('gestor@t.pt');
     const r = await g('POST', '/api/contrato/ler', { name: 'c.pdf', mime: 'application/pdf', data: PDF });
-    assert.equal(r.status, 502); assert.doesNotMatch(r.json.error, /anthropic/);
+    assert.equal(r.status, 502); assert.doesNotMatch(r.json.error, /api\.anthropic\.com/);
   } finally { server.close(); }
 });
 
@@ -106,4 +106,11 @@ test('contrato: fornecedor pela chave configurada (Anthropic primeiro, depois Op
   assert.equal(contractReader({}), null);
   assert.equal(contractReader({ OPENAI_API_KEY: 'x' }), extractOpenAI);
   assert.equal(contractReader({ ANTHROPIC_API_KEY: 'x', OPENAI_API_KEY: 'y' }), extractClaude);
+});
+
+test('contrato: a mensagem de erro diz a causa', () => {
+  assert.match(readFailure({ status: 401 }).msg, /chave .* inválida/);
+  assert.match(readFailure({ status: 429, code: 'insufficient_quota', message: 'You exceeded your current quota' }).msg, /créditos/);
+  assert.match(readFailure({ status: 404, code: 'model_not_found' }).msg, /acesso ao modelo/);
+  assert.equal(readFailure(Object.assign(new Error('x'), { status: 422, ours: true })).status, 422);
 });
