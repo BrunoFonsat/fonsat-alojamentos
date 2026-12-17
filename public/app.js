@@ -32,6 +32,8 @@ const EXIT_REASONS = ['Fim de obra', 'Transferência', 'Fim de contrato', 'Féri
 // ---------- ícones (SVG simples) ----------
 const ICONS = {
   box: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  swap: 'M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
   home:'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
   building: 'M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
@@ -1325,7 +1327,7 @@ const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 // Página própria com lateral própria (#/rastreioviaturas/<secção>); «← Alojamentos» no topo volta à app.
 const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Motoristas', 'users'],
   ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Viagens sem motorista', 'card'],
-  ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock']];
+  ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock'], ['fronteiras', 'Fronteiras', 'flag']];
 const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
 /** Chave de cache do período: em «últimos N dias» o fim é «agora» (muda a cada desenho), por isso conta só o início. */
 const fvKey = (from, to) => `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
@@ -1351,14 +1353,14 @@ function fleetSide(el, route, foot) {
     h('a', { class: 'brand', href: '#/rastreioviaturas' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Rastreio de viaturas'))),
     h('nav', { 'aria-label': 'Rastreio de viaturas' },
       h('div', { class: 'sec' }, 'Frota'), ...FV_SECS.slice(0, 2).map(link),
-      h('div', { class: 'sec' }, 'Operação'), ...FV_SECS.slice(2, 4).map(link), ...FV_SECS.slice(6, 9).map(link),
+      h('div', { class: 'sec' }, 'Operação'), ...FV_SECS.slice(2, 4).map(link), ...FV_SECS.slice(6, 9).map(link), link(FV_SECS[11]),
       h('div', { class: 'sec' }, 'Custos'), ...FV_SECS.slice(4, 6).map(link),
       h('div', { class: 'sec' }, 'Gestão'), link(FV_SECS[9]), isMaster() ? link(FV_SECS[10]) : null),
     foot);
   fvBadges();
 }
 // morada curta: sem país nem código postal («Calle X, 4, Langreo (Asturias)»)
-const shortAddr = (a) => (a ? String(a).replace(/,\s*(Spain|España|Portugal|France|Andorra)\s*$/i, '').replace(/\b\d{4,5}(-\d{3})?\s*/g, '').replace(/,\s*,/g, ',').trim() : '—');
+const shortAddr = (a) => (a ? String(a).replace(/,\s*(Spain|España|Portugal|France|Andorra)\s*$/i, '').replace(/\b\d{4,5}(-\d{3})?\s*/g, '').replace(/,\s*,/g, ',').replace(/^[,\s]+|[,\s]+$/g, '').trim() || '—' : '—');
 const WD_TXT = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 /** «Sex–Dom 00:00–03:00», «Todos os dias 22:00–06:00», «Sáb, Dom dia inteiro» (igual a windowText no servidor). */
 function winText(w) {
@@ -1405,6 +1407,7 @@ function fvBadges() {
 
 // «Porque importa»: o risco por trás de cada página de alertas (faixa no topo, recolhida por omissão; abre com «Mostrar» e volta a recolher ao mudar de secção ou redesenhar)
 const FV_RISK = {
+  fronteiras: ['Viagens entre países', ['Viagens ao estrangeiro não autorizadas ou para fins particulares.', 'Portagens, multas e coimas de outro país que chegam meses depois, muitas vezes sem saber quem conduzia.', 'Combustível: diferenças de preço e de IVA entre países (onde se abastece importa).', 'Deslocações de trabalhadores entre países: confirmar com RH a documentação necessária.']],
   alertas: ['Alertas da frota', ['Cruzam a Cartrack, os extratos de combustível e o controlo do escritório: uma diferença entre eles é o primeiro sinal de uso indevido ou de informação errada.', 'Alerta não tratado = prejuízo que continua (combustível, multas, aluguer de viaturas paradas).', 'Tratar semanalmente evita que o problema só se descubra no fecho do mês.']],
   viaturas: ['Consumo fora do normal', ['Consumo (L/100 km) muito acima do habitual pode indicar combustível desviado: abastecido no cartão mas não gasto nesta viatura.', 'Condução agressiva ou excesso de carga: mais gasto, mais desgaste e mais risco de acidente.', 'Avaria (injeção, pneus, filtros) que fica mais cara se não for vista a tempo.']],
   motoristas: ['Velocidade acima do limite', ['Multas e perda de pontos na carta do condutor; coimas que chegam à empresa como proprietária da viatura.', 'Risco de acidente grave, com pessoas feridas e viatura parada.', 'Mais consumo, mais desgaste de travões e pneus.', 'Imagem da empresa: as viaturas circulam identificadas.']],
@@ -1632,6 +1635,7 @@ function fleetBody(d, from, to, sec) {
   if (tab === 'painel') fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to);
   if (tab === 'alertas') fvAlertas(pane, d, V, NC, stopped, from, to);
   if (tab === 'rotas') fvRotas(pane, V, from, to);
+  if (tab === 'fronteiras') fvFronteiras(pane, V, from, to);
   if (tab === 'configuracoes') pane.append(fleetSettingsBody(() => { fuCache = null; kmCache = null; }));
   if (tab === 'historico' && isMaster()) fvHistorico(pane);
 
@@ -1863,6 +1867,62 @@ function alertCatalogSection(onChange) {
   };
   draw();
   return box;
+}
+
+const CT_NAME = { PT: 'Portugal', ES: 'Espanha', FR: 'França', AD: 'Andorra' };
+const ctName = (c) => CT_NAME[c] ?? c;
+const fuelCountry = (s) => { const x = String(s ?? '').toUpperCase(); return x.startsWith('PORT') ? 'PT' : /^(ESP|SPA)/.test(x) ? 'ES' : x.startsWith('FR') ? 'FR' : x.startsWith('AND') ? 'AD' : null; };
+/** Fronteiras: viagens que mudam de país (PT⇄ES e também França, Andorra…) com totais e combustível (≈ estimado + abastecido no destino). */
+function fvFronteiras(pane, V, from, to) {
+  const box = h('div', h('p', { class: 'muted' }, 'A procurar viagens entre países…'));
+  pane.append(box);
+  mem.fxO ??= 'PT'; mem.fxD ??= 'ES';
+  (async () => {
+    let r, f = null;
+    try {
+      r = await api('GET', `/api/frota/fronteiras?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`);
+      const key = fvKey(from, to);
+      if (fuCache?.key === key) f = fuCache.data; else { try { f = await fuelFetch(from, to); fuCache = { key, data: f }; } catch { f = null; } }
+      if (f?.fallback) f = null; // extrato de outro mês: não serve para este período
+    } catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
+    if (!box.isConnected) return;
+    const C = r.crossings, vBy = new Map(V.map((v) => [v.plate, v]));
+    const draw = () => {
+      const O = mem.fxO, D = mem.fxD, list = C.filter((t) => t.o === O && t.d === D);
+      const pairs = new Map(); for (const t of C) { const k = `${t.o}>${t.d}`; pairs.set(k, (pairs.get(k) ?? 0) + 1); }
+      const countries = [...new Set(['PT', 'ES', ...C.flatMap((t) => [t.o, t.d])])];
+      const sel = (val, lbl, set) => h('select', { 'aria-label': lbl, onchange: (e) => { set(e.target.value); remember(); draw(); } }, countries.map((c) => h('option', { value: c, selected: c === val }, ctName(c))));
+      const swap = h('button', { class: 'btn fxswap', type: 'button', title: 'Trocar o sentido', 'aria-label': 'Trocar o sentido', onclick: () => { [mem.fxO, mem.fxD] = [mem.fxD, mem.fxO]; remember(); draw(); } }, icon('swap'));
+      // litros ≈ km × consumo médio da viatura (L/100 km de depósito a depósito)
+      const estL = (t) => { const l = vBy.get(t.plate)?.l100; return l ? (t.km * l) / 100 : null; };
+      const plates = new Set(list.map((t) => t.plate)), drivers = new Set(list.filter((t) => t.driver).map((t) => t.driver));
+      const noDrv = list.filter((t) => !t.driver).length, km = list.reduce((a, t) => a + t.km, 0);
+      const withL = list.filter((t) => estL(t) != null), litres = withL.reduce((a, t) => a + estL(t), 0);
+      const R = f?.rows ?? [], pL = R.reduce((a, x) => a + (x.litres ?? 0), 0), pE = R.reduce((a, x) => a + (x.amount ?? 0), 0), price = pL ? pE / pL : null;
+      // abastecido no destino: com cartão, nessa viatura, no país de destino, até 48 h depois da chegada (ou antes, se voltar a mudar de país)
+      const nextCross = (t) => { const n = C.filter((x) => x.plate === t.plate && x.start > t.start).map((x) => x.start).sort()[0], cap = new Date(+new Date(t.end ?? t.start) + 48 * 36e5).toISOString(); return n && n < cap ? n : cap; };
+      const dest = f ? R.filter((x) => x.plate && plates.has(x.plate) && fuelCountry(x.country) === D && list.some((t) => t.plate === x.plate && x.at >= (t.end ?? t.start) && x.at < nextCross(t))) : [];
+      const dL = dest.reduce((a, x) => a + x.litres, 0), dE = dest.reduce((a, x) => a + (x.amount ?? 0), 0);
+      const others = [...pairs].filter(([k]) => k !== `${O}>${D}`).sort((a, b) => b[1] - a[1]);
+      box.replaceChildren(
+        h('div', { class: 'toolbar fxdir' }, h('span', { class: 'small muted' }, 'De'), sel(O, 'País de origem', (v) => { mem.fxO = v; }), swap, h('span', { class: 'small muted' }, 'para'), sel(D, 'País de destino', (v) => { mem.fxD = v; }),
+          others.length ? h('span', { class: 'small muted' }, ' Outros sentidos: ', ...others.map(([k, n]) => { const [a, b] = k.split('>'); return h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { mem.fxO = a; mem.fxD = b; remember(); draw(); } }, `${ctName(a)} → ${ctName(b)} (${n})`); })) : null),
+        h('div', { class: 'kpis fxkpis' },
+          kpi('Viagens', String(list.length), `${ctName(O)} → ${ctName(D)}`),
+          kpi('Viaturas', String(plates.size), 'diferentes'),
+          kpi('Motoristas', String(drivers.size), noDrv ? `+ ${noDrv} viage${noDrv === 1 ? 'm' : 'ns'} sem cartão` : 'com cartão de condutor', noDrv ? 'warn' : ''),
+          kpi('Quilómetros', num(km, 0), list.length ? `${num(km / list.length, 0)} km por viagem` : ''),
+          kpi('Combustível (≈)', withL.length ? `${num(litres, 0)} L` : '—', withL.length ? `${price ? `≈ ${eur(litres * price, 0)} · ` : ''}estimado pelo consumo${withL.length < list.length ? ` (${list.length - withL.length} sem consumo conhecido)` : ''}` : 'sem consumo conhecido'),
+          kpi(`Abastecido em ${ctName(D)}`, f ? `${num(dL, 0)} L` : '—', f ? `${eur(dE, 0)} · ${dest.length} abastecimento${dest.length === 1 ? '' : 's'} com cartão` : 'sem extrato importado deste período')),
+        list.length ? h('div', { class: 'futbl' }, table(['Início', 'Viatura', 'Motorista', 'De → Para', { t: 'Km', n: true }, { t: '≈ L', n: true }, ''], list.map((t) => h('tr',
+          td(fleetWhen(new Date(t.start))), h('td', h('b', t.plate), h('div', { class: 'muted small' }, vBy.get(t.plate)?.model || '')), td(t.driver || 'sem cartão'),
+          h('td', { class: 'small addr' }, `${shortAddr(t.from)} → ${shortAddr(t.to)}`), td(num(t.km, 0), true), td(estL(t) == null ? '—' : num(estL(t), 0), true),
+          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(t.plate, isoDay(new Date(t.start))) }, 'Rota'))))))
+          : h('p', { class: 'muted' }, `Nenhuma viagem de ${ctName(O)} para ${ctName(D)} neste período.`),
+        h('p', { class: 'small muted' }, 'Conta cada viagem da Cartrack em que o país de partida é diferente do de chegada (pela morada). «≈ L» = km × consumo médio da viatura; o custo estimado usa o preço médio por litro dos extratos do período. «Abastecido» = pago com cartão dessa viatura no país de destino nas 48 h seguintes à chegada (ou até voltar a mudar de país).'));
+    };
+    draw();
+  })();
 }
 
 /** Rotas: escolher viatura (pesquisa por matrícula/modelo) e ver o percurso por dia, semana ou período. */

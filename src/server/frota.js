@@ -178,6 +178,28 @@ export async function fleetCompare(db, q) {
   return { cur: await periodStats(db, cur.from, cur.to), prev: await periodStats(db, prev.from, prev.to), prevFrom: prev.from.toISOString(), prevTo: prev.to.toISOString() };
 }
 
+// ---------- fronteiras ----------
+// País de cada ponta da viagem pela morada da Cartrack (último elemento: «…, Spain»); sem morada válida → desconhecido.
+const COUNTRY_RE = [[/^portugal$/i, 'PT'], [/^(spain|españa|espanha)$/i, 'ES'], [/^(france|francia|frança)$/i, 'FR'], [/^andorra$/i, 'AD']];
+export function countryOf(addr) {
+  const a = String(addr ?? '').trim();
+  if (!a || /location error|invalid location/i.test(a)) return null;
+  const last = a.split(',').pop().trim();
+  for (const [re, c] of COUNTRY_RE) if (re.test(last)) return c;
+  return /^[A-Za-zÀ-ÿ .'-]{3,40}$/.test(last) && !/^\d/.test(last) ? last : null; // outro país: fica com o nome
+}
+/** Viagens que mudam de país (origem ≠ destino) no período: só da BD (o resumo já copiou as viagens). */
+export async function fleetBorders(db, q) {
+  const { from, to } = range(q, MAX_RANGE_D);
+  const rows = (await db.all('SELECT * FROM fleet_trips WHERE start >= ? AND start < ? ORDER BY start', [from.toISOString(), to.toISOString()])).map(tripRow);
+  const crossings = [];
+  for (const t of rows) {
+    const o = countryOf(t.from), d = countryOf(t.to);
+    if (o && d && o !== d) crossings.push({ id: t.id, plate: t.plate, start: t.start, end: t.end, km: t.km, max: t.max, driver: t.driver || null, from: t.from, to: t.to, o, d });
+  }
+  return { from: from.toISOString(), to: to.toISOString(), trips: rows.length, crossings: crossings.reverse() };
+}
+
 // ---------- resumo ----------
 export async function fleetSummary(db, q) {
   const { from, to } = range(q, MAX_RANGE_D);

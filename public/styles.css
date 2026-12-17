@@ -519,3 +519,6 @@ tr.fvmore>td{background:var(--panel-2);padding:6px 8px 12px}
 .fvwinrow input[type=time]{width:110px;padding:4px 8px}
 .fvwin>.btn{align-self:flex-start}
 .fvoff td.addr{white-space:normal;max-width:420px}
+.fxdir{align-items:center;gap:8px;flex-wrap:wrap}.fxdir select{min-width:130px}.fxswap{padding:6px 10px}
+.futbl td.addr{white-space:normal;max-width:380px}
+@media (min-width:1200px){.kpis.fxkpis{grid-template-columns:repeat(6,minmax(0,1fr))}}

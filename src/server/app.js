@@ -6,7 +6,7 @@ import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASS
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus, useFleetStore } from './cartrack.js';
-import { fleetSummary, fleetRoute, fleetCompare, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
+import { fleetSummary, fleetRoute, fleetCompare, fleetBorders, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
 import { alertConfig, saveAlertConfig } from './alertas.js';
 import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
 import { officePlan, officeApply } from './escritorio.js';
@@ -1313,6 +1313,10 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao/apagar', await readJson(req), (b) => unlinkCard(db, b)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
       throw new HttpError(404, 'Não encontrado.');
+    }
+    if (m === 'GET' && p === '/api/frota/fronteiras') {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      try { return send(res, 200, await fleetBorders(db, Object.fromEntries(u0.searchParams))); } catch (e) { throw new HttpError(e.status || 500, e.message); }
     }
     if (m === 'GET' && p === '/api/frota/comparar') {
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
