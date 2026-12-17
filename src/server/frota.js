@@ -195,7 +195,7 @@ export async function fleetBorders(db, q) {
   const crossings = [];
   for (const t of rows) {
     const o = countryOf(t.from), d = countryOf(t.to);
-    if (o && d && o !== d) crossings.push({ id: t.id, plate: t.plate, start: t.start, end: t.end, km: t.km, max: t.max, driver: t.driver || null, from: t.from, to: t.to, o, d });
+    if (o && d && o !== d) crossings.push({ id: t.id, plate: t.plate, start: t.start, end: t.end, km: t.km, max: t.max, driver: t.driver || null, from: t.from, to: t.to, a: t.a, b: t.b, o, d });
   }
   return { from: from.toISOString(), to: to.toISOString(), trips: rows.length, crossings: crossings.reverse() };
 }

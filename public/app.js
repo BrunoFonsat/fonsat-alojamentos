@@ -1873,11 +1873,11 @@ function alertCatalogSection(onChange) {
 const CT_NAME = { PT: 'Portugal', ES: 'Espanha', FR: 'França', AD: 'Andorra' };
 const ctName = (c) => CT_NAME[c] ?? c;
 const fuelCountry = (s) => { const x = String(s ?? '').toUpperCase(); return x.startsWith('PORT') ? 'PT' : /^(ESP|SPA)/.test(x) ? 'ES' : x.startsWith('FR') ? 'FR' : x.startsWith('AND') ? 'AD' : null; };
-/** Fronteiras: viagens que mudam de país (PT⇄ES e também França, Andorra…) com totais e combustível (≈ estimado + abastecido no destino). */
+/** Fronteiras: viagens que mudam de país (PT⇄ES e também França, Andorra…). Visão geral: cartões, ocorrências fora de PT/ES, mapa, passagens por sentido e últimas viagens. */
 function fvFronteiras(pane, V, from, to) {
   const box = h('div', h('p', { class: 'muted' }, 'A procurar viagens entre países…'));
   pane.append(box);
-  mem.fxO ??= 'PT'; mem.fxD ??= 'ES';
+  mem.fxSel ??= 'all';
   (async () => {
     let r, f = null;
     try {
@@ -1888,43 +1888,71 @@ function fvFronteiras(pane, V, from, to) {
     } catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
     const C = r.crossings, vBy = new Map(V.map((v) => [v.plate, v]));
+    const abroad = (t) => ![t.o, t.d].every((c) => c === 'PT' || c === 'ES');
+    const pairs = new Map(); for (const t of C) { const k = `${t.o}>${t.d}`; pairs.set(k, (pairs.get(k) ?? 0) + 1); }
+    const estL = (t) => { const l = vBy.get(t.plate)?.l100; return l ? (t.km * l) / 100 : null; };
+    const R = f?.rows ?? [], pL = R.reduce((a, x) => a + (x.litres ?? 0), 0), pE = R.reduce((a, x) => a + (x.amount ?? 0), 0), price = pL ? pE / pL : null;
+    const dur = (t) => { if (!t.end) return 'em curso'; const m = Math.round((+new Date(t.end) - +new Date(t.start)) / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`; };
+    const when = (t) => `${WD_LONG[new Date(t.start).getDay()].slice(0, 3)} ${fleetWhen(new Date(t.start))}`;
+    const cc = (c) => h('span', { class: `fxcc fx-${c.length === 2 ? c : 'xx'}` }, c.length === 2 ? c : c.slice(0, 2).toUpperCase());
+    let showAll = false;
     const draw = () => {
-      const O = mem.fxO, D = mem.fxD, list = C.filter((t) => t.o === O && t.d === D);
-      const pairs = new Map(); for (const t of C) { const k = `${t.o}>${t.d}`; pairs.set(k, (pairs.get(k) ?? 0) + 1); }
-      const countries = [...new Set(['PT', 'ES', 'FR', 'AD', ...C.flatMap((t) => [t.o, t.d])])];
-      const sel = (val, lbl, set) => h('select', { 'aria-label': lbl, onchange: (e) => { set(e.target.value); remember(); draw(); } }, countries.map((c) => h('option', { value: c, selected: c === val }, ctName(c))));
-      const swap = h('button', { class: 'btn fxswap', type: 'button', title: 'Trocar o sentido', 'aria-label': 'Trocar o sentido', onclick: () => { [mem.fxO, mem.fxD] = [mem.fxD, mem.fxO]; remember(); draw(); } }, icon('swap'));
-      // litros ≈ km × consumo médio da viatura (L/100 km de depósito a depósito)
-      const estL = (t) => { const l = vBy.get(t.plate)?.l100; return l ? (t.km * l) / 100 : null; };
+      const sel = mem.fxSel, list = sel === 'all' ? C : C.filter((t) => `${t.o}>${t.d}` === sel), [O, D] = sel === 'all' ? [null, null] : sel.split('>');
       const plates = new Set(list.map((t) => t.plate)), drivers = new Set(list.filter((t) => t.driver).map((t) => t.driver));
       const noDrv = list.filter((t) => !t.driver).length, km = list.reduce((a, t) => a + t.km, 0);
       const withL = list.filter((t) => estL(t) != null), litres = withL.reduce((a, t) => a + estL(t), 0);
-      const R = f?.rows ?? [], pL = R.reduce((a, x) => a + (x.litres ?? 0), 0), pE = R.reduce((a, x) => a + (x.amount ?? 0), 0), price = pL ? pE / pL : null;
       // abastecido no destino: com cartão, nessa viatura, no país de destino, até 48 h depois da chegada (ou antes, se voltar a mudar de país)
       const nextCross = (t) => { const n = C.filter((x) => x.plate === t.plate && x.start > t.start).map((x) => x.start).sort()[0], cap = new Date(+new Date(t.end ?? t.start) + 48 * 36e5).toISOString(); return n && n < cap ? n : cap; };
-      const dest = f ? R.filter((x) => x.plate && plates.has(x.plate) && fuelCountry(x.country) === D && list.some((t) => t.plate === x.plate && x.at >= (t.end ?? t.start) && x.at < nextCross(t))) : [];
+      const dest = f ? R.filter((x) => x.plate && plates.has(x.plate) && list.some((t) => t.plate === x.plate && fuelCountry(x.country) === t.d && x.at >= (t.end ?? t.start) && x.at < nextCross(t))) : [];
       const dL = dest.reduce((a, x) => a + x.litres, 0), dE = dest.reduce((a, x) => a + (x.amount ?? 0), 0);
+      const occ = C.filter(abroad);
+      const go = (k) => { mem.fxSel = k; remember(); showAll = false; draw(); };
+      const swap = O ? h('button', { class: 'btn sm', type: 'button', title: 'Trocar o sentido', onclick: () => go(`${D}>${O}`) }, icon('swap'), ' Trocar sentido') : null;
+      // passagens por sentido (fixos PT⇄ES, ES⇄FR, ES⇄AD + os que houver)
+      const keys = [...new Set(['PT>ES', 'ES>PT', 'ES>FR', 'FR>ES', 'ES>AD', 'AD>ES', ...pairs.keys()])];
+      const passRow = (k, label, n, bad) => h('button', { type: 'button', class: `fxrow${sel === k ? ' on' : ''}${n ? '' : ' zero'}${bad && n ? ' bad' : ''}`, 'aria-pressed': String(sel === k), onclick: () => go(k) }, label, h('b', String(n)));
+      const mapEl = h('div', { class: 'fxmap', role: 'img', 'aria-label': 'Mapa das viagens entre países' });
+      const shown = showAll ? list : list.slice(0, 15);
       box.replaceChildren(
-        h('div', { class: 'toolbar fxdir' }, h('span', { class: 'small muted' }, 'De'), sel(O, 'País de origem', (v) => { mem.fxO = v; }), swap, h('span', { class: 'small muted' }, 'para'), sel(D, 'País de destino', (v) => { mem.fxD = v; }),
-          null),
-        // faixa fixa com todos os sentidos (também os que têm 0); fora de Portugal/Espanha com viagens fica a vermelho
-        h('div', { class: 'fxpairs', role: 'group', 'aria-label': 'Sentidos' }, ...[...new Set(['PT>ES', 'ES>PT', 'ES>FR', 'FR>ES', 'ES>AD', 'AD>ES', ...pairs.keys()])].map((k) => {
-          const [a, b] = k.split('>'), n = pairs.get(k) ?? 0, abroad = ![a, b].every((c) => c === 'PT' || c === 'ES');
-          return h('button', { type: 'button', class: `fxpair${k === `${O}>${D}` ? ' on' : ''}${n ? '' : ' zero'}${n && abroad ? ' bad' : ''}`, 'aria-pressed': String(k === `${O}>${D}`), onclick: () => { mem.fxO = a; mem.fxD = b; remember(); draw(); } }, `${ctName(a)} → ${ctName(b)}`, h('b', String(n)));
-        })),
         h('div', { class: 'kpis fxkpis' },
-          kpi('Viagens', String(list.length), `${ctName(O)} → ${ctName(D)}`),
+          kpi('Travessias', String(list.length), O ? `${ctName(O)} → ${ctName(D)}` : 'todos os sentidos'),
           kpi('Viaturas', String(plates.size), 'diferentes'),
-          kpi('Motoristas', String(drivers.size), noDrv ? `+ ${noDrv} viage${noDrv === 1 ? 'm' : 'ns'} sem cartão` : 'com cartão de condutor', noDrv ? 'warn' : ''),
+          kpi('Condutores', String(drivers.size), noDrv ? `+ ${noDrv} viage${noDrv === 1 ? 'm' : 'ns'} sem cartão` : 'com cartão de condutor', noDrv ? 'warn' : ''),
+          kpi('Fora de Portugal e Espanha', String(occ.length), occ.length ? 'por verificar' : 'nenhuma viagem', occ.length ? 'bad' : ''),
           kpi('Quilómetros', num(km, 0), list.length ? `${num(km / list.length, 0)} km por viagem` : ''),
-          kpi('Combustível (≈)', withL.length ? `${num(litres, 0)} L` : '—', withL.length ? `${price ? `≈ ${eur(litres * price, 0)} · ` : ''}estimado pelo consumo${withL.length < list.length ? ` (${list.length - withL.length} sem consumo conhecido)` : ''}` : 'sem consumo conhecido'),
-          kpi(`Abastecido em ${ctName(D)}`, f ? `${num(dL, 0)} L` : '—', f ? `${eur(dE, 0)} · ${dest.length} abastecimento${dest.length === 1 ? '' : 's'} com cartão` : 'sem extrato importado deste período')),
-        list.length ? h('div', { class: 'futbl' }, table(['Início', 'Viatura', 'Motorista', 'De → Para', { t: 'Km', n: true }, { t: '≈ L', n: true }, ''], list.map((t) => h('tr',
-          td(fleetWhen(new Date(t.start))), h('td', h('b', t.plate), h('div', { class: 'muted small' }, vBy.get(t.plate)?.model || '')), td(t.driver || 'sem cartão'),
-          h('td', { class: 'small addr' }, `${shortAddr(t.from)} → ${shortAddr(t.to)}`), td(num(t.km, 0), true), td(estL(t) == null ? '—' : num(estL(t), 0), true),
-          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(t.plate, isoDay(new Date(t.start))) }, 'Rota'))))))
-          : h('p', { class: 'muted' }, `Nenhuma viagem de ${ctName(O)} para ${ctName(D)} neste período.`),
-        h('p', { class: 'small muted' }, 'Conta cada viagem da Cartrack em que o país de partida é diferente do de chegada (pela morada). «≈ L» = km × consumo médio da viatura; o custo estimado usa o preço médio por litro dos extratos do período. «Abastecido» = pago com cartão dessa viatura no país de destino nas 48 h seguintes à chegada (ou até voltar a mudar de país).'));
+          kpi('Combustível (≈)', withL.length ? `${num(litres, 0)} L` : '—', [withL.length && price ? `≈ ${eur(litres * price, 0)}` : null, f ? `abastecido no destino ${num(dL, 0)} L · ${eur(dE, 0)}` : 'sem extrato deste período'].filter(Boolean).join(' · '))),
+        ...occ.slice(0, 3).map((t) => h('div', { class: 'fxocc', role: 'note' }, h('span', { class: 'fxocc-i', 'aria-hidden': 'true' }, '⚠'),
+          h('div', h('b', `${ctName(abroad({ o: t.o, d: 'PT' }) ? t.o : t.d)} · viagem fora de Portugal e Espanha`), h('div', { class: 'small muted' }, `${t.plate} · ${t.driver || 'sem cartão'} · ${when(t)}–${t.end ? hhmm(t.end) : '…'} · ${ctName(t.o)} → ${ctName(t.d)}`)),
+          h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(t.plate, isoDay(new Date(t.start))) }, 'Ver rota'))),
+        occ.length > 3 ? h('p', { class: 'small muted' }, `+${occ.length - 3} viagens fora de Portugal e Espanha — escolha o sentido à direita.`) : null,
+        h('div', { class: 'fxgrid' },
+          h('div', { class: 'panel fxmapbox' }, mapEl),
+          h('div', { class: 'panel fxpass' }, h('div', { class: 'fxpass-hd' }, h('h3', 'Passagens por fronteira'), swap),
+            passRow('all', h('span', 'Todos os sentidos'), C.length, false),
+            ...keys.map((k) => { const [a, b] = k.split('>'); return passRow(k, h('span', cc(a), ` ${ctName(a)} → ${ctName(b)} `), pairs.get(k) ?? 0, abroad({ o: a, d: b })); }))),
+        h('div', { class: 'panel' }, h('div', { class: 'fxpass-hd' }, h('h3', sel === 'all' ? 'Últimas viagens' : `Últimas viagens · ${ctName(O)} → ${ctName(D)}`),
+          list.length > 15 ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { showAll = !showAll; draw(); } }, showAll ? 'Ver só as últimas 15' : `Ver todas (${list.length})`) : null),
+          list.length ? h('div', { class: 'futbl' }, table(['Data', 'Matrícula', 'Condutor', 'Percurso', 'Duração', { t: 'Km', n: true }, { t: '≈ L', n: true }, ''], shown.map((t) => h('tr', { class: abroad(t) ? 'fxbadrow' : '' },
+            td(when(t)), h('td', h('b', t.plate), h('div', { class: 'muted small' }, vBy.get(t.plate)?.model || '')), td(t.driver || 'sem cartão'),
+            h('td', h('b', `${ctName(t.o)} → ${ctName(t.d)}`), h('div', { class: 'small muted addr' }, `${shortAddr(t.from)} → ${shortAddr(t.to)}`)),
+            h('td', { style: 'white-space:nowrap' }, dur(t)), td(num(t.km, 0), true), td(estL(t) == null ? '—' : num(estL(t), 0), true),
+            h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(t.plate, isoDay(new Date(t.start))) }, 'Rota'))))))
+            : h('p', { class: 'muted' }, sel === 'all' ? 'Nenhuma viagem entre países neste período.' : `Nenhuma viagem de ${ctName(O)} para ${ctName(D)} neste período.`)),
+        h('p', { class: 'small muted' }, 'Conta cada viagem da Cartrack em que o país de partida é diferente do de chegada (pela morada). No mapa, a linha liga o ponto de partida ao de chegada (não é o percurso; use «Rota»). «≈ L» = km × consumo médio da viatura; o custo estimado usa o preço médio por litro dos extratos do período. «Abastecido no destino» = pago com cartão dessa viatura no país de chegada nas 48 h seguintes (ou até voltar a mudar de país).'));
+      // mapa: partida → chegada de cada viagem (vermelho = fora de PT/ES)
+      requestAnimationFrame(() => {
+        if (!mapEl.isConnected) return;
+        const m = makeMap(mapEl, [40.3, -4], 5), pts = [];
+        for (const t of list) {
+          if (!t.a || !t.b) continue;
+          const col = abroad(t) ? '#dc2626' : '#0f766e';
+          L.polyline([t.a, t.b], { color: col, weight: 3, opacity: 0.75 }).bindTooltip(`${t.plate} · ${ctName(t.o)} → ${ctName(t.d)} · ${when(t)}`, { sticky: true }).addTo(m);
+          L.circleMarker(t.a, { radius: 4, color: col, weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(m);
+          L.circleMarker(t.b, { radius: 5, color: col, weight: 2, fillColor: col, fillOpacity: 1 }).addTo(m);
+          pts.push(t.a, t.b);
+        }
+        if (pts.length) m.fitBounds(pts, { padding: [24, 24], maxZoom: 8 });
+      });
     };
     draw();
   })();
