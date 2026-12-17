@@ -536,3 +536,61 @@ tr.fvmore>td{background:var(--panel-2);padding:6px 8px 12px}
 .fxcc{display:inline-block;min-width:26px;text-align:center;font-size:11px;font-weight:700;border-radius:4px;padding:1px 4px;margin-right:4px;color:#fff;background:#64748b}
 .fx-PT{background:#15803d}.fx-ES{background:#c2410c}.fx-FR{background:#1d4ed8}.fx-AD{background:#7c3aed}
 tr.fxbadrow td{background:var(--bad-soft)}
+
+/* ---------- Mapa operacional (protótipos A/B/C) ---------- */
+/* mapa claro e suave nos dois temas: cores lavadas, sem inverter no tema escuro */
+.map.soft .leaflet-tile-pane,:root[data-theme=dark] .map.soft .leaflet-tile-pane{filter:saturate(.45) brightness(1.05) contrast(.88)}
+.map.soft.leaflet-container{background:#eef1f2}
+.mapop{display:flex;flex-direction:column;gap:14px}
+.protobar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border:1px dashed var(--warn);border-radius:var(--r-sm);background:var(--warn-soft);font-size:13px;font-weight:600}
+.mhead{margin-bottom:0}.mtitle{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.mtitle h1{margin:0}
+.mlive{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12.5px;font-weight:700;white-space:nowrap}
+.mlive::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor;animation:livepulse 1.6s infinite}
+.mfilters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mfilters .mclear{margin-left:auto}
+.mcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.mcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow);min-width:0}
+.mch{display:flex;align-items:center;gap:8px}.mch b{font-size:15px}
+.mci{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--acc-soft);color:var(--acc)}.mci .i{width:17px;height:17px}
+.mc-p .mci{background:#fdeee6;color:#e0561b}
+.mcn{padding:1px 8px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);font-size:12.5px;font-weight:700;color:var(--mut)}
+.mcf{display:flex;gap:8px;flex-wrap:wrap}.mcf>input,.mcf>.fleetsearch{flex:1 1 180px;min-width:0;max-width:none}.mcf .fleetsearch input{width:100%}.mcf select{flex:0 1 auto}
+.mcinfo:empty{display:none}
+/* interruptor */
+.mtog{margin-left:auto;position:relative;display:inline-block;width:40px;height:22px;cursor:pointer;flex:none}
+.mtog input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.mtog .knob{position:absolute;inset:0;border-radius:999px;background:var(--grey);transition:background .15s}
+.mtog .knob::after{content:'';position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
+.mtog input:checked+.knob{background:var(--acc)}.mtog input:checked+.knob::after{transform:translateX(18px)}
+.mtog input:focus-visible+.knob{outline:2px solid var(--acc);outline-offset:2px}
+/* controlos por cima do mapa */
+.mfs a{font-size:17px;line-height:30px;width:30px;height:30px;text-decoration:none}
+.mlegend{background:#fff;color:#17212b;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.18);font-size:13px;max-width:260px}
+.mlegend summary{cursor:pointer;padding:6px 12px;font-weight:700}
+.mlg{display:flex;flex-direction:column;gap:4px;padding:2px 12px 10px}.mlg b{margin-top:6px;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:#687684}
+.mlg>span{display:flex;align-items:center;gap:7px}.mlg .muted{color:#687684}
+.mapwrap:fullscreen{background:var(--bg);padding:12px}.mapwrap:fullscreen .map{height:calc(100vh - 24px)}
+/* postos Cepsa / Moeve */
+.posto-wrap{background:none;border:0}
+.posto{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:#e0561b;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);box-sizing:border-box}
+.posto svg{width:14px;height:14px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.posto.pcl{width:28px;height:28px;border-radius:50%;color:#fff;font:700 11px/1 system-ui,sans-serif;background:#e0561b;opacity:.9}
+.posto.mini{display:inline-block;width:14px;height:14px;border-radius:4px;border-width:1px}
+/* B: painel lateral */
+.mside-layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:14px;align-items:start}
+.mside{display:flex;flex-direction:column;gap:12px;position:sticky;top:12px}
+.mside .mfilters .mclear{margin-left:0}.mside .mtabs{display:flex;flex-wrap:wrap}.mside .mfilters select{flex:1}
+.mside-layout .map{height:calc(100vh - 200px)}
+@media (max-width:1000px){.mside-layout{grid-template-columns:1fr}.mside{position:static}}
+/* C: tudo por cima do mapa */
+.mapwrap.mp-c{position:relative}.mp-c .map{height:calc(100vh - 170px)}
+.mfloat{position:absolute;z-index:1000;top:12px;left:12px;width:min(360px,calc(100% - 80px));max-height:calc(100% - 24px);overflow:auto;
+  background:color-mix(in srgb, var(--panel) 92%, transparent);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-lg)}
+.mfloat>details>summary{cursor:pointer;padding:10px 14px;font-weight:700}
+.mfloat>details[open]{padding:0 10px 10px;display:flex;flex-direction:column;gap:10px}.mfloat>details[open]>summary{margin:0 -10px}
+.mfloat .mcard{box-shadow:none;padding:10px 12px}.mfloat .mfilters .mclear{margin-left:0}.mfloat .mtabs{display:flex;flex-wrap:wrap}
+.mapwrap.mp-c.open .mfloat{display:none}
+.mfilters select{width:auto;flex:0 1 240px}
+.mcf>select{width:auto;flex:0 0 auto}
+.mside .mfilters,.mfloat .mfilters{display:grid;grid-template-columns:1fr;gap:8px}.mside .mfilters select,.mfloat .mfilters select{width:100%}
+.mside .mtabs button,.mfloat .mtabs button{flex:1;justify-content:center}.mside .mfilters .mclear,.mfloat .mfilters .mclear{justify-self:start}
+.mp-a .map{height:calc(100vh - 150px)}
