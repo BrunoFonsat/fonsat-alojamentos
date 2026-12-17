@@ -2122,28 +2122,34 @@ function fuelBody(d, reload, openRoute) {
     h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${cardName(c.label)} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null);
 
   if (mem.fuTab === 'alertas') {
+    // secções recolhidas por motivo (abrem ao clicar), colunas alinhadas como em Alertas
+    const fuSec = (title, n, sub, ...body) => h('details', { class: 'panel fold fvalert fvsec' }, h('summary', h('b', title), h('span', { class: 'fvcol-n' }, chip(n ? 'bad' : '', String(n))), h('span', { class: 'small muted fvcol-sub' }, sub)), ...body);
     const om = d.officeMismatch ?? [];
     if (om.length) {
       const firstAt = (l) => R.filter((r) => r.label === l).map((r) => r.at.slice(0, 10)).sort()[0] ?? isoDay(new Date());
       const typeFor = (o) => (o.section === 'particulares' ? 'funcionario' : d.fleet.some((v) => v.plate.replace(/[^A-Z0-9]/gi, '') === o.plate.replace(/[^A-Z0-9]/gi, '')) ? 'frota' : 'alugado');
-      add(h('div', { class: 'panel' }, h('h3', `Não coincide com a informação do escritório (${om.length})`),
+      add(fuSec('Não coincide com o escritório', om.length, 'cartões com viatura diferente da folha do escritório',
         h('p', { class: 'muted small' }, `Cartões em que a viatura na app é diferente da que o escritório indica no controlo de frota${d.office ? ` (folha «${d.office.sheet}», importada em ${dateLabel(d.office.at.slice(0, 10))})` : ''}. Confirme qual está certa: associe como o escritório ou corrija a folha e volte a importar.`),
         table(['Cartão', 'Escritório diz', 'A app diz', { t: 'Abastec.', n: true }, ''], om.map((x) => h('tr', h('td', h('b', cardName(x.label))),
           h('td', h('b', x.office.plate), h('div', { class: 'muted small' }, [x.office.brand, x.office.model].filter(Boolean).join(' '))),
           td(x.app.source === 'varias' ? 'o escritório tem o cartão em várias viaturas' : `${x.app.plate} (${x.app.source === 'associado' ? 'associado' : x.app.source === 'cartao' ? 'matrícula do cartão' : 'sugestão'})`), td(String(x.n), true),
           h('td', x.app.source === 'varias' ? null : h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.target.disabled = true; try { await api('POST', '/api/frota/combustivel/cartao', { label: x.label, type: typeFor(x.office), plate: x.office.plate, since: firstAt(x.label) }); reload(); } catch (err) { e.target.disabled = false; e.target.textContent = err.message; } } }, `Associar a ${x.office.plate}`)))))));
     }
-    if (sensors.length) add(h('div', { class: 'panel' }, h('h3', `Centralina não deteta abastecimentos (${sensors.length})`),
+    if (sensors.length) add(fuSec('Centralina não deteta', sensors.length, 'viaturas em que o sensor quase não deteta abastecimentos',
       h('p', { class: 'muted small' }, 'Nestas viaturas a Cartrack detetou menos de 30% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).'),
       table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: 'Detetados pela Cartrack', n: true }], sensors.map((s) => h('tr',
         h('td', h('b', s.plate), s.model ? h('div', { class: 'muted small' }, s.model) : null), td(s.card, true), td(num(s.cardL, 0), true), h('td', { class: 'n' }, chip('warn', String(s.detected))))))));
-    add(h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${d.params.matchH} h antes ou depois). «Litros a mais» = mais de ${d.params.overPct}% e mais de ${d.params.overMinL} L acima do detetado. Abaixo de ${d.params.smallL} L a centralina pode não detetar, por isso não é alerta.`),
-      alerts.length ? h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], alerts.map((r) => h('tr',
+    const alertTable = (list) => h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], list.map((r) => h('tr',
         whenCardCell(r), vehCell(r), fuPlaceCell(r),
         ...litresCells(r),
         h('td', r.reasons.map((x) => h('div', chip('bad', FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, r.habitualSource === 'config' ? ` a viatura é a ${FU_FUEL[r.habitual]} (configurado)` : ` costuma ser ${FU_FUEL[r.habitual]} (pelos extratos; confirme em «Configurações da frota»)`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
-        h('td', routeBtn(r))))))
-        : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
+        h('td', routeBtn(r))))));
+    const vehs = (list) => new Set(list.map((r) => r.plate ?? r.label)).size;
+    const SUB = { sem_abastecimento: `pago com cartão, nada na Cartrack até ${d.params.matchH} h antes ou depois`, litros_a_mais: `mais de ${d.params.overPct}% e de ${d.params.overMinL} L acima do detetado`, acima_deposito: 'mais litros do que o depósito leva', combustivel_errado: 'produto diferente do habitual da viatura' };
+    const byReason = Object.keys(FU_REASON).map((k) => [k, alerts.filter((r) => r.reasons.includes(k))]).filter(([, l]) => l.length);
+    const SHORT = { sem_abastecimento: 'Pago sem abastecimento', litros_a_mais: 'Litros a mais', acima_deposito: 'Acima do depósito', combustivel_errado: 'Combustível diferente' };
+    for (const [k, l] of byReason) add(fuSec(SHORT[k] ?? FU_REASON[k], l.length, `${SUB[k]} · em ${vehs(l)} viatura${vehs(l) === 1 ? '' : 's'}`, alertTable(l)));
+    add(alerts.length ? h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${d.params.matchH} h antes ou depois). «Litros a mais» = mais de ${d.params.overPct}% e mais de ${d.params.overMinL} L acima do detetado. Abaixo de ${d.params.smallL} L a centralina pode não detetar, por isso não é alerta.`) : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
   }
   if (mem.fuTab === 'associar') {
     // sugestões fortes: ≥ 3 abastecimentos e ≥ 80% coincidem com a centralina da mesma viatura → associar em lote, com revisão
@@ -2258,6 +2264,14 @@ function fuelBody(d, reload, openRoute) {
   const pct = T.checkable ? Math.round((T.ok / T.checkable) * 100) : null;
   const fb = d.fallback ? alert('info', h('span', `O período escolhido (${fvPeriodText()}) ainda não tem extrato da Cepsa. A mostrar ${d.fallback.label} — o último extrato importado. `,
     h('button', { class: 'btn sm', type: 'button', onclick: () => { const last = new Date(+new Date(d.fallback.to) - 864e5); mem.fvDays = 'p'; mem.fvFrom = d.fallback.from.slice(0, 10); mem.fvTo = isoDay(last); remember(); render(); } }, `Mudar o período para ${d.fallback.label}`))) : null;
+  // um só botão «Ações» em vez de três espalhados
+  const fuActions = h('details', { class: 'menu' },
+    h('summary', { class: 'btn', 'aria-haspopup': 'menu' }, 'Ações', h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+    h('div', { class: 'menu-pop', role: 'menu' },
+      h('button', { type: 'button', onclick: () => fuelPdfReport(d, R, cardName) }, icon('download'), h('span', h('b', 'Exportar PDF'), h('small', 'Viaturas que não coincidem com o escritório e cartões sem viatura'))),
+      fuelPane.importBtn ? h('button', { type: 'button', onclick: () => fuelPane.importBtn.click() }, icon('upload'), h('span', h('b', 'Importar combustível'), h('small', 'Extrato .xlsx da Cepsa/Moeve; importar de novo não duplica'))) : null,
+      isMaster() ? h('button', { type: 'button', onclick: () => officeImportDialog(d.linkTypes, () => { fuCache = null; render(); }) }, icon('upload'), h('span', h('b', 'Importar controlo de frota'), h('small', 'Excel do escritório: viatura e cartão de combustível (só master)'))) : null));
+  fuActions.addEventListener('click', (e) => { if (e.target.closest('.menu-pop button')) fuActions.open = false; });
   return h('div', plateList, fb,
     d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina para este período: faltam ${d.fills.pending} dia(s) (cerca de 1 min por dia). Até lá, alguns abastecimentos aparecem como «pago sem abastecimento»; atualiza sozinho.`) : null,
     h('div', { class: 'fvstrip' },
@@ -2265,7 +2279,7 @@ function fuelBody(d, reload, openRoute) {
       h('span', { title: `${T.ok} de ${T.checkable} verificáveis` }, h('b', pct == null ? '—' : `${pct}%`), ' conferem com a Cartrack'),
       h('a', { href: '#', class: T.alerts ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'alertas'; remember(); render(); } }, h('b', String(T.alerts)), ' alertas'),
       h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões de combustível por associar'),
-      h('span', { class: 'fvgrow' }), h('button', { class: 'btn', type: 'button', title: 'Lista em PDF: viaturas que não coincidem com o cartão do escritório e cartões sem viatura', onclick: () => fuelPdfReport(d, R, cardName) }, icon('download'), ' Exportar PDF'), isMaster() ? h('button', { class: 'btn', type: 'button', title: 'Excel do escritório: viatura e cartão de combustível (só master)', onclick: () => officeImportDialog(d.linkTypes, () => { fuCache = null; render(); }) }, icon('upload'), ' Importar controlo de frota') : null, fuelPane.importBtn ?? null),
+      h('span', { class: 'fvgrow' }), fuActions),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
 }
