@@ -443,4 +443,5 @@ Um ficheiro com as folhas **«Alojamentos»**, **«Funcionários»** e **«Instr
 - **Fazer perguntas antes de construir** funcionalidades novas, até ter a informação necessária. Não criar páginas provisórias com base em suposições.
 - Responder em português de Portugal.
 - **Intenção do projeto** (porque existe, que riscos se querem apanhar): `intent.md`. Cada página de alertas da frota tem a faixa «Porque importa» (`FV_RISK` em `public/app.js`), recolhida por omissão: abre com «Mostrar» e volta a recolher ao mudar de secção.
+- **Alertas da frota:** cada tipo (combustível, quilometragem, paradas…) aparece **recolhido por defeito**, mesmo com alertas; abre ao clicar e mantém-se aberto na atualização automática (`editing()` espera por `details.fvalert[open]`); recolhe de novo ao mudar de secção. **Cartrack indisponível na importação do controlo de frota:** importa na mesma, com aviso «Motivo: …» (mensagens de `netFail`/`httpFail` em `cartrack.js`) e sem pré-marcar o que só a folha indica.
 - Usar dados fictícios em testes. Com dados reais de pessoas, guardar o mínimo necessário (RGPD).

@@ -1293,7 +1293,7 @@ const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', '
 const fvMonth = (back) => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - back, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0); return { from: isoDay(d), to: isoDay(last), label: `${MONTHS_PT[d.getMonth()]} ${d.getFullYear()}` }; };
 /** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
 /** O utilizador está a mexer nesta zona (campo com foco ou editor «Editar/Alterar» aberto): as atualizações automáticas esperam. */
-const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden]), .fvrisk:not(.off)'); };
+const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden]), .fvrisk:not(.off), details.fvalert[open]'); };
 const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayStart = (s) => new Date(`${s}T00:00:00`);
@@ -1745,7 +1745,7 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
     await fvAlertSummary(d, stopped, from, to);
     if (!box.isConnected) return;
     const k = kmCache?.data, f = fuCache?.data, counts = fvAlertCounts(d, k, f);
-    const sec = (c, content) => h('details', { class: 'panel fold fvalert', open: !!c.n },
+    const sec = (c, content) => h('details', { class: 'panel fold fvalert' }, // recolhido por defeito; abre ao clicar
       h('summary', h('span', h('b', c.label), ' ', chip(c.n ? 'bad' : '', String(c.n ?? '—')), ' ', h('span', { class: 'small muted' }, c.sub)), h('a', { class: 'small', href: `#/rastreioviaturas/${c.sec}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
     const veh = (v) => h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || ''));
     const vtable = (cols, list, cells) => (list?.length ? table(['Viatura', ...cols], list.slice(0, 30).map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, veh(v), ...cells(v)))) : h('p', { class: 'muted small' }, 'Nenhuma.'));
