@@ -54,8 +54,10 @@ export function readFailure(e) {
 }
 const parseOut = (txt) => { try { return cleanExtraction(JSON.parse(txt)); } catch { throw fail('Não foi possível ler a resposta. Tente outra vez ou preencha à mão.', 502); } };
 
-/** Função de leitura conforme a chave configurada (null = leitura desligada: o botão só anexa o ficheiro). */
+/** Função de leitura conforme a chave configurada (null = leitura desligada: o botão só anexa o ficheiro).
+ * Desligada desde 17/12/2026 por decisão do Bruno: só se liga com ALOJ_CONTRATO_IA=on (e uma das chaves). */
 export function contractReader(env = process.env) {
+  if (env.ALOJ_CONTRATO_IA !== 'on') return null;
   if (env.ANTHROPIC_API_KEY) return extractClaude;
   if (env.OPENAI_API_KEY) return extractOpenAI;
   return null;

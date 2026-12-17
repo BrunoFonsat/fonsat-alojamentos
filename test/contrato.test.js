@@ -104,8 +104,11 @@ test('contrato: valida o que o modelo devolve', () => {
 
 test('contrato: fornecedor pela chave configurada (Anthropic primeiro, depois OpenAI)', () => {
   assert.equal(contractReader({}), null);
-  assert.equal(contractReader({ OPENAI_API_KEY: 'x' }), extractOpenAI);
-  assert.equal(contractReader({ ANTHROPIC_API_KEY: 'x', OPENAI_API_KEY: 'y' }), extractClaude);
+  assert.equal(contractReader({ OPENAI_API_KEY: 'x' }), null); // desligada sem ALOJ_CONTRATO_IA=on
+  const on = { ALOJ_CONTRATO_IA: 'on' };
+  assert.equal(contractReader(on), null);
+  assert.equal(contractReader({ ...on, OPENAI_API_KEY: 'x' }), extractOpenAI);
+  assert.equal(contractReader({ ...on, ANTHROPIC_API_KEY: 'x', OPENAI_API_KEY: 'y' }), extractClaude);
 });
 
 test('contrato: a mensagem de erro diz a causa', () => {
