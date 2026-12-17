@@ -153,6 +153,31 @@ export const ensureFillsFor = (db, from, to) => ensureFills(db, from, to, false)
 /** Só para os testes: espera que a cópia dos abastecimentos acabe. */
 export const fillsIdle = async () => { while (sync.running || inflight.size) await new Promise((r) => setTimeout(r, 20)); };
 
+// ---------- comparação com o mês anterior (Painel) ----------
+/** IVA de cada linha do extrato: o extrato traz «% IMPOSTO» por linha; nos extratos importados é 23 % em Portugal e 21 % no resto (Espanha). */
+export const fuelVat = (country) => (/portugal/i.test(String(country ?? '')) ? 23 : 21);
+/** Números do período só a partir da BD (nunca pede nada à Cartrack): viagens, km, sem motorista, motoristas, viaturas que andaram e combustível sem IVA.
+ *  `complete` = todos os dias do período já copiados (sem isso a comparação não é fiável e não se mostra). */
+async function periodStats(db, from, to) {
+  const f = from.toISOString(), t = to.toISOString();
+  const tr = await db.get(`SELECT COUNT(*) n, COALESCE(SUM(km),0) km, SUM(CASE WHEN driver_id IS NULL OR driver_id='' THEN 1 ELSE 0 END) nocard,
+    COUNT(DISTINCT CASE WHEN driver_id IS NULL OR driver_id='' THEN NULL ELSE driver_id END) drivers, COUNT(DISTINCT plate) moved FROM fleet_trips WHERE start >= ? AND start < ?`, [f, t]);
+  const days = daysIn(from, to);
+  const synced = days.length ? Number((await db.get("SELECT COUNT(*) n FROM fleet_sync WHERE kind='trips' AND day >= ? AND day <= ?", [days[0], days.at(-1)])).n) : 0;
+  const tx = await db.all('SELECT amount, litres, country FROM fuel_tx WHERE at >= ? AND at < ?', [f, t]);
+  const net = tx.reduce((sum, x) => sum + (x.amount ?? 0) / (1 + fuelVat(x.country) / 100), 0);
+  return {
+    trips: Number(tr.n), km: Math.round(Number(tr.km)), noCard: Number(tr.nocard ?? 0), drivers: Number(tr.drivers), moved: Number(tr.moved),
+    tripsComplete: days.length > 0 && synced >= days.length,
+    fuel: tx.length ? { tx: tx.length, net: Math.round(net * 100) / 100, gross: Math.round(tx.reduce((sum, x) => sum + (x.amount ?? 0), 0) * 100) / 100, litres: Math.round(tx.reduce((sum, x) => sum + (x.litres ?? 0), 0)) } : null,
+  };
+}
+/** Período atual e o mesmo período no mês anterior (o navegador manda os dois intervalos). */
+export async function fleetCompare(db, q) {
+  const cur = range(q, MAX_RANGE_D), prev = range({ from: q.pfrom, to: q.pto }, MAX_RANGE_D);
+  return { cur: await periodStats(db, cur.from, cur.to), prev: await periodStats(db, prev.from, prev.to), prevFrom: prev.from.toISOString(), prevTo: prev.to.toISOString() };
+}
+
 // ---------- resumo ----------
 export async function fleetSummary(db, q) {
   const { from, to } = range(q, MAX_RANGE_D);

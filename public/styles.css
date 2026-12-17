@@ -497,3 +497,5 @@ tr.fvmore>td{background:#fafbfc;padding:6px 8px 12px}
 /* rastreio: os dados chegam depois da página; entram suavemente na 1.ª vez */
 .fvin>*{animation:fade-up .3s cubic-bezier(.2,.7,.2,1) both}
 .fvin>*:nth-child(2){animation-delay:.04s}.fvin>*:nth-child(3){animation-delay:.08s}.fvin>*:nth-child(n+4){animation-delay:.12s}
+.kdelta{font-size:12.5px;font-weight:600;margin-top:2px;min-height:1em;color:var(--mut)}
+.kdelta.worse{color:var(--bad,#d64545)}.kdelta.better{color:var(--ok,#1f9d55)}.kdelta.neu,.kdelta.eq{color:var(--mut)}

@@ -1642,20 +1642,37 @@ function fleetBody(d, from, to, sec) {
 function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
   const moved = V.filter((v) => v.km > 0), km = V.reduce((s, v) => s + v.km, 0);
   const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
+  // variação face ao mês anterior: preenchida quando chega /api/frota/comparar (só BD, rápido)
+  const dl = { moved: h('div', { class: 'kdelta' }), km: h('div', { class: 'kdelta' }), drivers: h('div', { class: 'kdelta' }), fuel: h('div', { class: 'kdelta' }), noCard: h('div', { class: 'kdelta' }) };
+  const fuelV = h('span', '…'), fuelS = h('span', 'extratos de combustível');
+  fvCompare(from, to).then((c) => {
+    if (!c) return;
+    const lbl = monthShort(new Date(c.prevFrom));
+    const put = (el, a, b, worseUp) => {
+      if (a == null || b == null || !b) return;
+      const pc = Math.round(((a - b) / b) * 100), up = pc > 0;
+      el.className = `kdelta ${pc === 0 ? 'eq' : worseUp == null ? 'neu' : up === worseUp ? 'worse' : 'better'}`;
+      el.textContent = `${pc === 0 ? '=' : up ? '▲' : '▼'} ${Math.abs(pc)}% vs ${lbl}`;
+      el.title = `Mesmo período do mês anterior: ${num(b, 0)}`;
+    };
+    const P = c.prev.tripsComplete ? c.prev : null;
+    put(dl.moved, c.cur.moved, P?.moved, null); put(dl.km, c.cur.km, P?.km, null); put(dl.drivers, c.cur.drivers, P?.drivers, null); put(dl.noCard, c.cur.noCard, P?.noCard, true);
+    if (c.cur.fuel) { fuelV.textContent = eur(c.cur.fuel.net, 0); fuelS.textContent = `${num(c.cur.fuel.litres, 0)} L · com IVA ${eur(c.cur.fuel.gross, 0)}`; put(dl.fuel, c.cur.fuel.net, c.prev.fuel?.net, true); }
+    else { fuelV.textContent = '—'; fuelS.textContent = 'sem extrato importado deste período'; }
+  });
   const kpiGo = (sec, ...args) => { const el = kpi(...args); el.classList.add('link'); el.tabIndex = 0; el.title = 'Abrir'; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el; };
-  const alerts = h('div', { class: 'fvcards' }, h('p', { class: 'muted small' }, 'A juntar alertas…'));
   const top = (title, sec, rows, cols) => h('section', { class: 'panel' },
     h('div', { class: 'fvhd' }, h('h3', title), h('a', { class: 'small', href: `#/rastreioviaturas/${sec}` }, 'Ver tudo →')),
     rows.length ? table(cols[0], rows.map(cols[1])) : h('p', { class: 'muted small' }, 'Sem dados neste período.'));
   pane.append(
     h('div', { class: 'kpis' },
-      // só factos do período; o que é problema (paradas, sem sinal, sem motorista…) aparece uma vez, em «Alertas por tratar»
-      kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram no período`),
-      kpiGo('viaturas', 'Quilómetros', num(km, 0), `${num(d.tripsTotal ?? 0, 0)} viagens`),
-      kpiGo('viaturas', 'Consumo médio', kmL ? `${num((lL / kmL) * 100, 1)}` : '—', `L/100 km · ${withL.length} viaturas com dados`),
-      kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
-      d.alertCfg?.sem_cartao?.on === false ? kpiGo('semcartao', 'Viagens sem motorista', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : '') : null),
-    h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
+      // só factos do período, cada um com a variação face ao mesmo período do mês anterior (quando há dados completos);
+      // os problemas (paradas, sem sinal, sem motorista…) ficam na página Alertas
+      kpiGo('viaturas', 'Viaturas em uso', String(moved.length), `de ${V.length} viaturas`, '', dl.moved),
+      kpiGo('viaturas', 'Quilómetros', num(km, 0), `${num(d.tripsTotal ?? 0, 0)} viagens`, '', dl.km),
+      kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor', '', dl.drivers),
+      kpiGo('combustivel', 'Combustível (sem IVA)', fuelV, fuelS, '', dl.fuel),
+      d.alertCfg?.sem_cartao?.on === false ? kpiGo('semcartao', 'Viagens sem motorista', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : '', dl.noCard) : null),
     h('div', { class: 'fvgrid2' },
       fvTopConsumo(V, from, to),
       top('Mais quilómetros', 'viaturas', V.slice().sort((a, b) => b.km - a.km).slice(0, 5),
@@ -1664,9 +1681,6 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
         [['Motorista', { t: 'Acima do limite', n: true }, { t: 'Pico', n: true }], (x) => h('tr', h('td', h('b', x.name)), td(`${fmt1(x.overPct)}%`, true), h('td', { class: `n${speedCls(x.max)}` }, x.max == null ? '—' : `${x.max} km/h`))]),
       top('Mais viagens sem motorista', 'semcartao', V.filter((v) => v.noCard).sort((a, b) => b.noCard - a.noCard).slice(0, 5),
         [['Viatura', { t: 'Viagens', n: true }, { t: 'Km', n: true }], (v) => h('tr', { class: 'link', onclick: () => { mem.fvQ = v.plate; remember(); fvGo('semcartao'); } }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true))])));
-  fvAlertSummary(d, stopped, from, to).then((s) => { if (alerts.isConnected) alerts.replaceChildren(...s.map(([sec, n, label, sub, cls]) => {
-    const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el;
-  })); });
 }
 /** Painel › Maior consumo: por carro (L/100 km da Cartrack) ou por cartão de combustível (litros do extrato, com a viatura associada ou o aviso). */
 function fvTopConsumo(V, from, to) {
@@ -1701,6 +1715,17 @@ function fvTopConsumo(V, from, to) {
       h('td', h('b', name(e.label))), h('td', ...veh(e)), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : h('p', { class: 'muted small' }, 'Sem extratos neste período.'));
   }).catch(() => { if (body.isConnected) body.replaceChildren(h('p', { class: 'muted small' }, 'Não foi possível carregar os extratos de combustível.')); });
   return sec;
+}
+const MONTHS_SHORT = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.'];
+const monthShort = (d) => MONTHS_SHORT[d.getMonth()];
+/** A mesma data um mês antes (dia limitado ao fim do mês: 31/03 → 28/02). */
+const monthBack = (d) => { const y = d.getFullYear(), m = d.getMonth() - 1, last = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(d.getDate(), last), d.getHours(), d.getMinutes(), d.getSeconds()); };
+/** Período atual vs o mesmo período no mês anterior (mês fechado → mês anterior inteiro). */
+async function fvCompare(from, to) {
+  const whole = from.getDate() === 1 && from.getHours() === 0 && to.getDate() === 1 && to.getHours() === 0 && +to - +from > 27 * 864e5;
+  const pfrom = monthBack(from), pto = whole ? new Date(from) : monthBack(to);
+  try { return await api('GET', `/api/frota/comparar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&pfrom=${encodeURIComponent(pfrom.toISOString())}&pto=${encodeURIComponent(pto.toISOString())}`); }
+  catch { return null; }
 }
 /** Contagens dos alertas ligados (pede quilometragem e combustível se ainda não estiverem em memória). */
 async function fvAlertSummary(d, stopped, from, to) {
