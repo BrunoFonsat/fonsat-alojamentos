@@ -22,6 +22,8 @@ const SUGGEST_PCT = 20;          // … com litros parecidos (±20%)
 
 export const cardKind = (label) => (/^FONSECA\d+$/.test(plateKey(label)) ? 'generico' : /^\d{6,}[A-Z]?$/.test(plateKey(label)) ? 'administrativo' : 'matricula');
 /** Cartão administrativo sem letra no extrato («515798002-»): cada cartão distingue-se pelos 4 últimos dígitos do número. */
+/** Rótulo de cartão vindo do navegador: os administrativos mantêm o hífen («515798002-0433»). */
+export const cardKey = (t) => { const s = String(t ?? '').trim().toUpperCase(); return /^\d{6,}-\d{4}$/.test(s) ? s : plateKey(s); };
 export const adminLabel = (label, last4) => (/^\d{6,}$/.test(label) && last4 ? `${label}-${last4}` : label);
 /** Produto → tipo: gasóleo, gasolina ou AdBlue (este não conta para litros nem alertas). */
 export const fuelOf = (p) => { const s = String(p ?? '').toUpperCase(); return /ECOBLUE|ADBLUE/.test(s) ? 'adblue' : /DIESEL|GASOLEO|GASÓLEO|GASOIL/.test(s) ? 'gasoleo' : /GASOLINA|OPTIMA 9|SIN PLOMO|95|98/.test(s) ? 'gasolina' : 'outro'; };
@@ -105,7 +107,7 @@ export async function importCepsa(db, user, body) {
 // ---------- associação cartão → viatura (com histórico) ----------
 export const LINK_TYPES = { frota: 'Viatura da frota', funcionario: 'Carro de funcionário', alugado: 'Alugado (sem Cartrack)', nenhum: 'Sem carro' };
 export async function linkCard(db, user, body) {
-  const label = plateKey(body?.label);
+  const label = cardKey(body?.label);
   const type = String(body?.type ?? '');
   const since = String(body?.since ?? '');
   const plate = String(body?.plate ?? '').trim().toUpperCase();

@@ -8,6 +8,7 @@ import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from 
 import { fleetStatus } from './cartrack.js';
 import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
 import { alertConfig, saveAlertConfig } from './alertas.js';
+import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
 import { importCepsa, fuelReport, linkCard, unlinkCard, nameCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
@@ -1178,6 +1179,14 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     return { done, skipped: { houses: plan.counts.houses.error, workers: plan.counts.workers.error + plan.counts.workers.doubt } };
   }
 
+  /** Alteração na frota + registo no histórico da frota (falhar o registo não desfaz a alteração). */
+  async function fleetDo(u, path, body, fn) {
+    const before = await fleetBefore(db, path, body).catch(() => null);
+    const r = await fn(body);
+    try { await logFleet(db, u, path, body, r, before); } catch (e) { console.error('histórico da frota:', e.message); }
+    return r;
+  }
+
   async function auditList(u, q) {
     const where = [], args = [];
     if (!isGestor(u)) { where.push('delegation=?'); args.push(u.delegation); }
@@ -1253,11 +1262,15 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     }
     // rastreio de viaturas (página própria): master e gestores; os outros perfis não veem a rota
     // catálogo de alertas da frota (Configurações › Alertas): master e gestores
+    if (m === 'GET' && p === '/api/frota/historico') {
+      if (!isMaster(u)) throw new HttpError(404, 'Não encontrado.');
+      return send(res, 200, await fleetLogList(db, Object.fromEntries(u0.searchParams)));
+    }
     if (p === '/api/frota/alertas/config') {
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
       try {
         if (m === 'GET') return send(res, 200, { types: await alertConfig(db) });
-        if (m === 'POST') return send(res, 200, await saveAlertConfig(db, u, await readJson(req)));
+        if (m === 'POST') return send(res, 200, await fleetDo(u, '/api/frota/alertas/config', await readJson(req), (b) => saveAlertConfig(db, u, b)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
       throw new HttpError(404, 'Não encontrado.');
     }
@@ -1267,9 +1280,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       try {
         if (m === 'GET' && p === '/api/frota/km') return send(res, 200, await kmReport(db, Object.fromEntries(u0.searchParams)));
         if (m === 'GET' && p === '/api/frota/km/regras') return send(res, 200, { rules: await kmRules(db) });
-        if (m === 'POST' && p === '/api/frota/km/regras') return send(res, 200, await saveKmRule(db, u, await readJson(req)));
-        if (m === 'POST' && p === '/api/frota/km/regras/apagar') return send(res, 200, await deleteKmRule(db, await readJson(req)));
-        if (m === 'POST' && p === '/api/frota/km/tratar') return send(res, 200, await handleKmAlert(db, u, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/km/regras') return send(res, 200, await fleetDo(u, '/api/frota/km/regras', await readJson(req), (b) => saveKmRule(db, u, b)));
+        if (m === 'POST' && p === '/api/frota/km/regras/apagar') return send(res, 200, await fleetDo(u, '/api/frota/km/regras/apagar', await readJson(req), (b) => deleteKmRule(db, b)));
+        if (m === 'POST' && p === '/api/frota/km/tratar') return send(res, 200, await fleetDo(u, '/api/frota/km/tratar', await readJson(req), (b) => handleKmAlert(db, u, b)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
       throw new HttpError(404, 'Não encontrado.');
     }
@@ -1278,12 +1291,12 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
       try {
         if (m === 'GET' && p === '/api/frota/combustivel') return send(res, 200, await fuelReport(db, Object.fromEntries(u0.searchParams)));
-        if (m === 'POST' && p === '/api/frota/combustivel/importar') return send(res, 200, await importCepsa(db, u, await readJson(req)));
-        if (m === 'POST' && p === '/api/frota/combustivel/cartao') return send(res, 200, await linkCard(db, u, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/combustivel/importar') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/importar', await readJson(req), (b) => importCepsa(db, u, b)));
+        if (m === 'POST' && p === '/api/frota/combustivel/cartao') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao', await readJson(req), (b) => linkCard(db, u, b)));
         if (m === 'GET' && p === '/api/frota/combustivel/tipos') return send(res, 200, await vehicleFuels(db));
-        if (m === 'POST' && p === '/api/frota/combustivel/tipos') return send(res, 200, await setVehicleFuel(db, u, await readJson(req)));
-        if (m === 'POST' && p === '/api/frota/combustivel/cartao/nome') return send(res, 200, await nameCard(db, await readJson(req)));
-        if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await unlinkCard(db, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/combustivel/tipos') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/tipos', await readJson(req), (b) => setVehicleFuel(db, u, b)));
+        if (m === 'POST' && p === '/api/frota/combustivel/cartao/nome') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao/nome', await readJson(req), (b) => nameCard(db, b)));
+        if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao/apagar', await readJson(req), (b) => unlinkCard(db, b)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
       throw new HttpError(404, 'Não encontrado.');
     }

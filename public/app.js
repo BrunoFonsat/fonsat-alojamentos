@@ -1282,9 +1282,9 @@ const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 // Página própria com lateral própria (#/rastreioviaturas/<secção>); «← Alojamentos» no topo volta à app.
 const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Motoristas', 'users'],
   ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Sem cartão', 'card'],
-  ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear']];
+  ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock']];
 const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
-const fvSec = (route) => { const s = route.split('/')[1] || 'painel'; return FV_SECS.some(([k]) => k === s) ? s : 'painel'; };
+const fvSec = (route) => { const s = route.split('/')[1] || 'painel'; return FV_SECS.some(([k]) => k === s) && (s !== 'historico' || isMaster()) ? s : 'painel'; };
 const fvGo = (sec) => { location.hash = `#/rastreioviaturas/${sec}`; };
 /** Abre a rota de uma viatura (secção Rotas) — de qualquer secção. */
 const fvOpenRoute = (plate, day) => { mem.fvRoute = { plate: typeof plate === 'string' ? plate : plate.plate, day: day ?? null }; remember(); fvGo('rotas'); };
@@ -1301,7 +1301,7 @@ function fleetSide(el, route, foot) {
       h('div', { class: 'sec' }, 'Frota'), ...FV_SECS.slice(0, 2).map(link),
       h('div', { class: 'sec' }, 'Operação'), ...FV_SECS.slice(2, 4).map(link), ...FV_SECS.slice(6, 9).map(link),
       h('div', { class: 'sec' }, 'Custos'), ...FV_SECS.slice(4, 6).map(link),
-      h('div', { class: 'sec' }, 'Gestão'), link(FV_SECS[9])),
+      h('div', { class: 'sec' }, 'Gestão'), link(FV_SECS[9]), isMaster() ? link(FV_SECS[10]) : null),
     foot);
   fvBadges();
 }
@@ -1521,6 +1521,7 @@ function fleetBody(d, from, to, sec) {
   if (tab === 'alertas') fvAlertas(pane, d, V, NC, stopped, from, to);
   if (tab === 'rotas') fvRotas(pane, V, from, to);
   if (tab === 'configuracoes') pane.append(fleetSettingsBody(() => { fuCache = null; kmCache = null; }));
+  if (tab === 'historico' && isMaster()) fvHistorico(pane);
 
   const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
     : d.fills.pending && ['viaturas', 'painel'].includes(tab) ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
@@ -1904,6 +1905,39 @@ const kmTabCount = () => fvBadges();
 const ruleLabel = (r) => `${num(r.km, 0)} km em ${r.days} dias`;
 
 /** Janela «Configurações da frota»: regras de alerta de quilometragem (master e gestores). */
+/** Histórico da frota: quem mudou o quê e quando (só master). Filtros próprios, independentes do período do topo. */
+function fvHistorico(pane) {
+  const f = mem.fvLog ?? (mem.fvLog = { q: '', user: '', kind: '', from: '', to: '' });
+  const q = h('input', { type: 'search', value: f.q, placeholder: 'Matrícula, cartão ou texto…', 'aria-label': 'Pesquisar no histórico', style: 'min-width:220px' });
+  const user = h('select', { 'aria-label': 'Utilizador' }, h('option', { value: '' }, 'Todos os utilizadores'));
+  const kind = h('select', { 'aria-label': 'Tipo' }, h('option', { value: '' }, 'Todos os tipos'));
+  const from = h('input', { type: 'date', value: f.from, 'aria-label': 'Desde' }), to = h('input', { type: 'date', value: f.to, 'aria-label': 'Até' });
+  const out = h('div', h('p', { class: 'muted' }, 'A carregar…'));
+  let seq = 0, timer;
+  const load = async () => {
+    Object.assign(f, { q: q.value.trim(), user: user.value, kind: kind.value, from: from.value, to: to.value }); remember();
+    const my = ++seq, qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+    let d; try { d = await api('GET', `/api/frota/historico?${qs}`); } catch (e) { out.replaceChildren(alert('bad', e.message)); return; }
+    if (my !== seq) return;
+    if (user.options.length === 1) for (const x of d.users) user.append(h('option', { value: x, selected: x === f.user }, x));
+    if (kind.options.length === 1) for (const [k, l] of Object.entries(d.kinds)) kind.append(h('option', { value: k, selected: k === f.kind }, l));
+    const rebuilt = d.rows.some((r) => r.rebuilt);
+    out.replaceChildren(
+      d.rows.length ? table(['Quando', 'Utilizador', 'Tipo', 'Viatura / cartão', 'O que mudou'], d.rows.map((r) => h('tr',
+        td(`${new Date(r.at).toLocaleDateString('pt-PT')} ${new Date(r.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`), td(r.user_name || '—'), td(d.kinds[r.kind] ?? r.kind),
+        h('td', r.plate ? h('b', r.plate) : null, r.card ? h('div', { class: 'muted small' }, r.card.replace(/^(\d{6,})-(\d{4})$/, '$1 · …$2')) : null, !r.plate && !r.card ? '—' : null),
+        h('td', { style: 'white-space:normal;min-width:280px' }, r.summary, r.rebuilt ? h('div', { class: 'muted small' }, 'reconstruído (anterior ao histórico)') : null))))
+        : h('p', { class: 'muted' }, 'Nada no histórico com estes filtros.'),
+      d.rows.length >= 500 ? h('p', { class: 'muted small' }, 'Mostram-se as 500 alterações mais recentes. Use os filtros para ver mais antigas.') : null,
+      rebuilt ? h('p', { class: 'muted small' }, 'As linhas «reconstruído» vêm do que já estava guardado antes de existir o histórico: mostram o último estado conhecido, com a data e o utilizador dessa altura.') : null);
+  };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+  for (const x of [user, kind, from, to]) x.addEventListener('change', load);
+  pane.append(h('p', { class: 'muted small' }, 'Alterações feitas no rastreio de viaturas: cartões e letras, combustível das viaturas, regras e alertas de quilometragem, configuração de alertas e extratos importados. Só o master vê esta página.'),
+    h('div', { class: 'toolbar' }, q, user, kind, h('label', { class: 'small' }, 'De ', from), h('label', { class: 'small' }, 'até ', to)), out);
+  load();
+}
+
 function fleetSettingsBody(onChange) {
   const list = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   const draw = async () => {

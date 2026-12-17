@@ -171,5 +171,8 @@ test('combustível: cartões administrativos «515798002-» (sem letra no extrat
     assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: 'NAOEXISTE', alias: 'B' })).status, 404);
     const r2 = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
     assert.equal(r2.json.cards.find((c) => c.label === '515798002-0433').alias, 'A');
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-0433', type: 'frota', plate: '00-AA-00', since: '2026-10-01' })).status, 200);
+    const r3 = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
+    assert.equal(r3.json.cards.find((c) => c.label === '515798002-0433').current.plate, '00-AA-00');
   } finally { server.close(); }
 });

@@ -117,6 +117,9 @@ CREATE TABLE IF NOT EXISTS fleet_vehicle_fuel(plate TEXT PRIMARY KEY, fuel TEXT 
 -- quilometragem: regras «mais de X km em N dias» (configuração da frota) e alertas tratados (com nota)
 CREATE TABLE IF NOT EXISTS fleet_km_rules(id INTEGER PRIMARY KEY, km REAL NOT NULL, days INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_km_handled(id INTEGER PRIMARY KEY, plate TEXT NOT NULL, rule_id INTEGER NOT NULL, km REAL, note TEXT NOT NULL, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+-- histórico da frota (só o master consulta); rebuilt=1: reconstruído a partir do último estado guardado
+CREATE TABLE IF NOT EXISTS fleet_log(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, plate TEXT NOT NULL DEFAULT '', card TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL, details TEXT, rebuilt INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS fleet_log_at ON fleet_log(at);
 CREATE TABLE IF NOT EXISTS fleet_points(plate TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(plate, day));
 `;
 
