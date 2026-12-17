@@ -317,6 +317,31 @@ function confirmedNote(x) {
 }
 
 // ---------- componentes ----------
+/** Números a contar até ao valor (cartões de resumo), só na entrada de uma página. Respeita «reduzir movimento». O texto final é sempre o original. */
+const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function countUp(root) {
+  if (!root?.querySelectorAll || reduceMotion()) return;
+  const els = [...root.querySelectorAll('.kpi .v, .fvstrip b, .kpis .v')].filter((el) => !el.dataset.counted && el.children.length === 0);
+  const items = [];
+  for (const el of els) {
+    const txt = el.textContent, m = /^([^\d-]*)(-?\d[\d\s\u00a0\u202f.]*(?:,\d+)?)(.*)$/s.exec(txt);
+    if (!m) continue;
+    const raw = m[2].trim(), dec = raw.includes(',') ? raw.split(',')[1].length : 0;
+    const val = Number(raw.replace(/[\s\u00a0\u202f.]/g, '').replace(',', '.'));
+    if (!Number.isFinite(val) || Math.abs(val) < 2) continue;
+    el.dataset.counted = '1';
+    items.push({ el, txt, pre: m[1], post: m[3], val, dec });
+  }
+  if (!items.length) return;
+  const t0 = performance.now(), dur = 650, ease = (k) => 1 - (1 - k) ** 3;
+  const fmt = (x, dec) => x.toLocaleString('pt-PT', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur);
+    for (const it of items) { if (!it.el.isConnected) continue; it.el.textContent = k < 1 ? `${it.pre}${fmt(it.val * ease(k), it.dec)}${it.post}` : it.txt; }
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 const kpi = (label, value, sub, cls = '', extra = null) => h('div', { class: `kpi ${cls}` }, h('div', { class: 'l' }, label), h('div', { class: 'v' }, value), extra, sub ? h('div', { class: 's' }, sub) : null);
 const houseLink = (x) => h('a', { href: `#/casa/${x.id}` }, x.name);
 const datalist = (id, opts) => h('datalist', { id }, opts.map((o) => h('option', { value: o })));
@@ -1281,7 +1306,19 @@ function fvRange() {
 }
 const hoursLabel = (hrs) => (hrs == null ? 'mais de 30 dias' : hrs >= 48 ? `${Math.floor(hrs / 24)} dias` : `${hrs} h`);
 const hhmm = (t) => new Date(t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+let fvStale = null; // dados guardados no navegador, mostrados enquanto chega a versão nova (contadores da lateral)
 let fvCache = null; // { key, at, data } — resposta da última abertura (1 min), para mudar de separador sem voltar ao servidor
+/** Cache no navegador (IndexedDB) das últimas respostas do rastreio: a página abre logo com os dados guardados e atualiza em segundo plano.
+ *  Os dias fechados já estão na BD do servidor (não se pedem à Cartrack); isto evita esperar pelo servidor a cada abertura. Apagada ao sair (RGPD). */
+const fvIdb = (() => {
+  let p = null;
+  const open = () => (p ??= new Promise((ok, ko) => { const r = indexedDB.open('fonsat-frota', 1); r.onupgradeneeded = () => r.result.createObjectStore('c'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }));
+  return {
+    get: async (k) => { try { const db = await open(); return await new Promise((ok) => { const q = db.transaction('c').objectStore('c').get(k); q.onsuccess = () => ok(q.result ?? null); q.onerror = () => ok(null); }); } catch { return null; } },
+    set: async (k, v) => { try { const db = await open(); db.transaction('c', 'readwrite').objectStore('c').put(v, k); } catch { /* sem cache */ } },
+    clear: () => { try { p?.then((db) => db.close()).catch(() => {}); p = null; indexedDB.deleteDatabase('fonsat-frota'); } catch { /* sem cache */ } },
+  };
+})();
 const fmt1 = (x) => (x == null ? '—' : num(x, 1));
 const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 
@@ -1309,7 +1346,7 @@ const fvPeriodText = () => {
 /** Lateral da frota (substitui a dos alojamentos enquanto se está no rastreio). */
 function fleetSide(el, route, foot) {
   const sec = fvSec(route);
-  const link = ([k, label, ic]) => h('a', { href: `#/rastreioviaturas/${k}`, 'data-sec': k, 'aria-current': sec === k ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
+  const link = ([k, label, ic]) => h('a', { href: `#/rastreioviaturas/${k}`, 'data-sec': k, title: label, 'aria-current': sec === k ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
   el.append(
     h('a', { class: 'brand', href: '#/rastreioviaturas' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Rastreio de viaturas'))),
     h('nav', { 'aria-label': 'Rastreio de viaturas' },
@@ -1327,7 +1364,10 @@ function fvAlertCounts(d, k, f) {
   const add = (key, sec, label, list, sub) => { if (on(key)) out.push({ key, sec, label, n: list == null ? null : Array.isArray(list) ? list.length : list, list: Array.isArray(list) ? list : null, sub }); };
   const fx = f && f.totals.tx ? f : null; // período sem transações do extrato: não há nada para conferir
   add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) + (fx.officeMismatch?.length ?? 0) : null,
-    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.officeMismatch?.length ? `${fx.officeMismatch.length} não coincide(m) com o escritório · ` : ''}${fx.totals.toLink} cartões de combustível por associar` : 'sem extrato importado');
+    fx ? (() => { // curto: só o que compõe o número (o resto está na própria página do combustível)
+      const a = fx.rows.filter((r) => r.status === 'alerta').length, se = fx.sensors?.length ?? 0, om = fx.officeMismatch?.length ?? 0;
+      return [fx.fallback ? `${fx.fallback.label} (último extrato)` : null, a ? `${a} abastecimento${a > 1 ? 's' : ''}` : null, se ? `${se} centralina${se > 1 ? 's' : ''}` : null, om ? `${om} ≠ escritório` : null].filter(Boolean).join(' · ') || 'tudo confere';
+    })() : 'sem extrato importado');
   add('quilometragem', 'quilometragem', 'Quilometragem', k && !k.tripsPending ? k.alerts : null, k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas');
   add('parada', 'paradas', `Paradas há +${d.stopH} h`, V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH), 'viaturas sem andar');
   add('sem_sinal', 'paradas', `Sem sinal há +${d.silentLimitH ?? d.stopH} h`, V.filter((v) => v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH)), 'centralina sem comunicar');
@@ -1339,7 +1379,7 @@ function fvAlertCounts(d, k, f) {
 }
 /** Contadores na lateral (com o que já está em memória; atualizam quando cada secção carrega). */
 function fvBadges() {
-  const d = fvCache?.data, k = kmCache?.data, f = fuCache?.data;
+  const d = fvCache?.data ?? fvStale, k = kmCache?.data, f = fuCache?.data;
   const counts = d ? fvAlertCounts(d, k, f) : [];
   const get = (key) => counts.find((c) => c.key === key)?.n ?? null;
   const total = counts.reduce((s, c) => s + (c.n ?? 0), 0);
@@ -1425,30 +1465,48 @@ function viewFleetPage(sec) {
       h('h1', title), h('span', { class: 'fvgrow' }), stamp, periodMenu, more, file),
     body);
 
-  const load = async (force = false) => {
-    let d;
-    try {
-      if (!force && fvCache && fvCache.key === key && Date.now() - fvCache.at < 60e3) d = fvCache.data;
-      else {
-        if (force) stamp.textContent = 'A atualizar da Cartrack…';
-        d = await api('GET', `/api/frota/resumo?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}${force ? '&refresh=1' : ''}`);
-        fvCache = { key, at: Date.now(), data: d };
-      }
-    } catch (e) { refreshing = false; if (page.isConnected) body.replaceChildren(alert('bad', e.message)); return; }
-    refreshing = false;
-    if (!page.isConnected) return;
-    stamp.textContent = d.updatedAt ? `Atualizado às ${hhmm(d.updatedAt)}` : '';
-    stamp.title = d.updatedAt ? `Dados de hoje copiados da Cartrack às ${hhmm(d.updatedAt)}; voltam a ser pedidos no máximo a cada ${d.freshMin} min (ou «Mais › Atualizar agora»).` : '';
+  // stale: dados guardados no navegador (mostrados logo); a resposta nova substitui-os quando chegar
+  let firstShown = false;
+  const show = (d, stale) => {
+    stamp.textContent = stale ? `Dados guardados${d.updatedAt ? ` (${hhmm(d.updatedAt)})` : ''} · a atualizar…` : d.updatedAt ? `Atualizado às ${hhmm(d.updatedAt)}` : '';
+    stamp.title = d.updatedAt ? `Dados de hoje copiados da Cartrack às ${hhmm(d.updatedAt)}; voltam a ser pedidos no máximo a cada ${d.freshMin} min (ou «Mais › Atualizar agora»). Os dias anteriores ficam guardados e não se pedem outra vez.` : '';
     // primeira cópia do mês ainda a meio (o servidor copia aos bocados): continua sozinho
-    if (d.tripsPending) { body.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Só acontece na primeira vez; continua sozinho…`)); fvCache = null; setTimeout(() => { if (page.isConnected) load(); }, 500); return; }
-    body.replaceChildren(fleetBody(d, from, to, sec));
+    if (!stale && d.tripsPending) { body.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Só acontece na primeira vez; continua sozinho…`)); fvCache = null; setTimeout(() => { if (page.isConnected) load(); }, 500); return; }
+    fvStale = stale ? d : null;
+    const nb = fleetBody(d, from, to, sec);
+    // 1.ª vez nesta vista: entrada suave e números a contar; as atualizações seguintes trocam sem movimento
+    if (!firstShown) { firstShown = true; nb.classList?.add('fvin'); body.replaceChildren(nb); countUp(nb); } else body.replaceChildren(nb);
     fvBadges();
+    if (stale) return;
     // contadores da lateral: quilometragem e combustível em segundo plano
     if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; fvBadges(); } }).catch(() => {});
     const fk = fvKey(from, to);
     if (fuCache?.key !== fk) fuelFetch(from, to).then((f) => { if (!fuCache || fuCache.key !== fk) fuCache = { key: fk, data: f }; fvBadges(); }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) { const again = () => { if (!page.isConnected) return; if (editing(page)) { setTimeout(again, 20000); return; } fvCache = null; load(); }; setTimeout(again, 20000); }
+  };
+  const load = async (force = false) => {
+    let d = null, shown = false;
+    if (!force && fvCache && fvCache.key === key && Date.now() - fvCache.at < 60e3) d = fvCache.data;
+    else if (!force && !fvCache) { const c = await fvIdb.get(`fv|${key}`); if (c && page.isConnected) { show(c.data, true); shown = true; } }
+    if (!d) {
+      try {
+        if (force) stamp.textContent = 'A atualizar da Cartrack…';
+        d = await api('GET', `/api/frota/resumo?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}${force ? '&refresh=1' : ''}`);
+        fvCache = { key, at: Date.now(), data: d };
+        if (!d.tripsPending) fvIdb.set(`fv|${key}`, { at: Date.now(), data: d });
+      } catch (e) {
+        refreshing = false;
+        if (!page.isConnected) return;
+        if (shown) stamp.textContent = 'Sem ligação: a mostrar os dados guardados'; else body.replaceChildren(alert('bad', e.message));
+        return;
+      }
+    }
+    refreshing = false;
+    if (!page.isConnected) return;
+    // quem está a escrever ou com um detalhe aberto não perde o sítio: a versão nova fica para a próxima vista
+    if (shown && editing(page)) { stamp.textContent = d.updatedAt ? `Atualizado às ${hhmm(d.updatedAt)}` : ''; return; }
+    show(d, false);
   };
   mounts.push(() => load());
   return page;
@@ -1591,11 +1649,12 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
     rows.length ? table(cols[0], rows.map(cols[1])) : h('p', { class: 'muted small' }, 'Sem dados neste período.'));
   pane.append(
     h('div', { class: 'kpis' },
-      kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram · ${num(km, 0)} km`),
+      // só factos do período; o que é problema (paradas, sem sinal, sem motorista…) aparece uma vez, em «Alertas por tratar»
+      kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram no período`),
+      kpiGo('viaturas', 'Quilómetros', num(km, 0), `${num(d.tripsTotal ?? 0, 0)} viagens`),
       kpiGo('viaturas', 'Consumo médio', kmL ? `${num((lL / kmL) * 100, 1)}` : '—', `L/100 km · ${withL.length} viaturas com dados`),
       kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
-      kpiGo('semcartao', 'Viagens sem motorista', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : ''),
-      kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > (d.silentLimitH ?? d.stopH)).length} sem sinal`, stopped.length ? 'bad' : '')),
+      d.alertCfg?.sem_cartao?.on === false ? kpiGo('semcartao', 'Viagens sem motorista', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : '') : null),
     h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
     h('div', { class: 'fvgrid2' },
       fvTopConsumo(V, from, to),
@@ -1946,12 +2005,16 @@ function fuelPane(pane, from, to, openRoute) {
 
   const load = async (fresh = false) => {
     await null; // com cache a resposta é imediata: esperar que a secção já esteja na página
-    let d;
+    let d, shown = false;
+    // sem nada em memória: mostra logo o que ficou guardado no navegador e pede a versão nova
+    if (!fresh && fuCache?.key !== key) { const c = await fvIdb.get(`fu|${key}`); if (c && box.isConnected && fuCache?.key !== key) { const nb = fuelBody(c.data, () => { fuCache = null; load(); }, openRoute); box.replaceChildren(nb); countUp(nb); shown = true; } }
     // fresh: atualização em segundo plano (cópia da Cartrack a decorrer) — a cache antiga continua a servir quem mudar de separador
-    try { d = !fresh && fuCache?.key === key ? fuCache.data : await fuelFetch(from, to); fuCache = { key, data: d }; }
-    catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
+    try { d = !fresh && fuCache?.key === key ? fuCache.data : await fuelFetch(from, to); fuCache = { key, data: d }; fvIdb.set(`fu|${key}`, { at: Date.now(), data: d }); }
+    catch (e) { if (!shown) box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
-    box.replaceChildren(fuelBody(d, () => { fuCache = null; load(); }, openRoute));
+    if (shown && editing(box)) return;
+    const nb = fuelBody(d, () => { fuCache = null; load(); }, openRoute);
+    box.replaceChildren(nb); if (!shown && !fresh) countUp(nb);
     if (d.fills.pending && !d.fills.error) { const again = () => { if (!box.isConnected) return; if (editing(box)) { setTimeout(again, 20000); return; } load(true); }; setTimeout(again, 20000); }
   };
   load();
@@ -3102,7 +3165,7 @@ function viewNewPassword() {
   field('Nova palavra-passe', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 10, required: true })),
   field('Repetir a nova palavra-passe', h('input', { name: 'password2', type: 'password', autocomplete: 'new-password', minlength: 10, required: true })),
   msg,
-  h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn ghost', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); user = null; session.csrf = null; render(); } }, 'Sair'), h('button', { class: 'btn pri', type: 'submit' }, 'Guardar')));
+  h('div', { class: 'acts' }, h('button', { type: 'button', class: 'btn ghost', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); fvIdb.clear(); user = null; session.csrf = null; render(); } }, 'Sair'), h('button', { class: 'btn pri', type: 'submit' }, 'Guardar')));
   return f;
 }
 
@@ -3726,11 +3789,18 @@ function viewDirSettings() {
 }
 
 // ---------- menu lateral ----------
+/** Botão para encolher / abrir a barra lateral (só ícones; fica memorizado). */
+function sideToggle() {
+  const min = !!mem.sideMin;
+  return h('button', { type: 'button', class: 'btn ghost icon-btn sidetoggle', title: min ? 'Abrir o menu' : 'Encolher o menu', 'aria-label': min ? 'Abrir o menu' : 'Encolher o menu', 'aria-expanded': String(!min),
+    onclick: () => { mem.sideMin = !min; remember(); document.body.classList.toggle('sidemin', !min); side(location.hash.replace(/^#\/?/, '')); fvBadges(); } }, min ? '»' : '«');
+}
 function side(route) {
   const el = document.getElementById('side'); el.replaceChildren();
+  document.body.classList.toggle('sidemin', !!mem.sideMin);
   if (!user) return;
   const curHouse = /^casa\/(\d+)$/.exec(route); const hd = curHouse && house(Number(curHouse[1]))?.delegation;
-  const link = (r, label, ic) => h('a', { href: `#/${r}`, 'aria-current': route === r || (hd && r === `d/${hd}`) ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
+  const link = (r, label, ic) => h('a', { href: `#/${r}`, title: label, 'aria-current': route === r || (hd && r === `d/${hd}`) ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
   const pref = document.documentElement.dataset.themePref || 'auto';
   const foot = () => h('div', { class: 'foot' },
       isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
@@ -3739,9 +3809,9 @@ function side(route) {
         h('div', { class: 'avatar sm' }, initials(user.name)),
         h('div', { class: 'who' }, h('b', user.name), h('span', isMaster() ? `Master · a ver como ${ROLE_LABEL[role()]}` : roleText(user)), RO() ? h('span', { class: 'chip' }, 'Só leitura') : null),
         h('button', { class: 'btn ghost icon-btn', title: 'Mudar palavra-passe', 'aria-label': 'Mudar palavra-passe', onclick: () => openOwnPassword() }, icon('lock')),
-        h('button', { class: 'btn ghost icon-btn', title: 'Sair', 'aria-label': 'Sair', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); user = null; session.csrf = null; location.hash = '#/'; render(); } }, icon('logout'))));
+        h('button', { class: 'btn ghost icon-btn', title: 'Sair', 'aria-label': 'Sair', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); fvIdb.clear(); user = null; session.csrf = null; location.hash = '#/'; render(); } }, icon('logout'))));
   document.body.classList.toggle('fleetmode', isFleetRoute(route) && canFleet());
-  if (isFleetRoute(route) && canFleet()) { fleetSide(el, route, foot()); return; }
+  if (isFleetRoute(route) && canFleet()) { fleetSide(el, route, foot()); el.prepend(sideToggle()); return; }
   el.append(
     h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Alojamentos'))),
     isDir() ? h('nav', { 'aria-label': 'Principal' },
@@ -3757,6 +3827,7 @@ function side(route) {
       isMaster() ? link('utilizadores', 'Utilizadores', 'users') : null,
       null),
     foot());
+  el.prepend(sideToggle());
 }
 
 let lastRoute = null;
@@ -3788,6 +3859,7 @@ function render() {
     datalist('entry-reasons', ENTRY_REASONS), datalist('exit-reasons', EXIT_REASONS),
     datalist('regions', [...new Set(D.houses.map((x) => x.region).filter(Boolean))].sort()));
   for (const f of mounts) f();
+  if (routeChanged) countUp(node);
 }
 
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });

@@ -430,7 +430,7 @@ tr.fvmore .btn{margin:2px 4px 2px 0}
 .fvsec.bare{padding:0;border:0;background:none;box-shadow:none;margin-top:0}
 .fvh{margin:20px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
 .fvcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
-.fvgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-top:18px}
+.fvgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:14px;margin-top:18px}
 .fvgrid2>.panel{padding:14px 16px}
 .fvhd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 .fvhd h3{margin:0}
@@ -475,3 +475,25 @@ tr.fvmore>td{background:#fafbfc;padding:6px 8px 12px}
 .fvrisk.off{padding:6px 14px}
 [data-theme=dark] .fvrisk{background:#2e2610;border-color:#6b5414;color:#f3dfa6}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .fvrisk{background:#2e2610;border-color:#6b5414;color:#f3dfa6}}
+
+/* barra lateral: encolher / abrir (só em ecrãs largos; fica memorizado) */
+.sidetoggle{position:absolute;top:20px;right:8px;width:30px;height:30px;padding:0;font-size:16px;line-height:1;color:var(--mut)}
+@media (min-width:901px){
+  .app{transition:grid-template-columns .2s ease}
+  body.sidemin .app{grid-template-columns:72px minmax(0,1fr)}
+  body.sidemin .side{padding:14px 8px;align-items:center}
+  body.sidemin .sidetoggle{position:static;margin:0 0 6px}
+  body.sidemin .brand{padding:2px 0 10px}body.sidemin .brand span{display:none}
+  body.sidemin .side .sec{font-size:0;padding:6px 0 2px;border-top:1px solid var(--line);margin-top:6px;width:36px}
+  body.sidemin .side nav{align-items:center}
+  body.sidemin .side nav a{position:relative;justify-content:center;padding:10px;width:44px}
+  body.sidemin .side nav a .lbl{display:none}
+  body.sidemin .side nav a .navbadge{position:absolute;top:1px;right:-4px;min-width:16px;height:16px;font-size:10px;padding:0 4px;margin:0}
+  body.sidemin .side .foot{align-items:center;padding:10px 0 0;width:100%}
+  body.sidemin .side .foot .theme,body.sidemin .side .me .who{display:none}
+  body.sidemin .side .me{flex-direction:column;gap:6px;padding:8px 4px;width:52px}
+}
+@media (max-width:900px){.sidetoggle{display:none}}
+/* rastreio: os dados chegam depois da página; entram suavemente na 1.ª vez */
+.fvin>*{animation:fade-up .3s cubic-bezier(.2,.7,.2,1) both}
+.fvin>*:nth-child(2){animation-delay:.04s}.fvin>*:nth-child(3){animation-delay:.08s}.fvin>*:nth-child(n+4){animation-delay:.12s}

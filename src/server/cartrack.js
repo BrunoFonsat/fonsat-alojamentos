@@ -8,6 +8,10 @@ const CACHE_MS = 8 * 1000; // /vehicles/status tem limite de 60 pedidos por minu
 const DETAILS_MS = 60 * 60 * 1000; // ficha das viaturas (tipo, marca, modelo) muda pouco: 1 hora
 let cache = null; // { at, key, data }
 let details = null; // { at, key, map: Map(vehicle_id → { type, make, model, colour }) }
+const DETAILS_DB_MS = 24 * 60 * 60 * 1000; // na BD: 1 dia (o Vercel perde a memória entre pedidos; assim não se pede /vehicles a cada abertura)
+let store = null; // base de dados para guardar a ficha das viaturas (settings.ct_vehicles)
+/** Liga a base de dados (chamado ao criar a aplicação). */
+export const useFleetStore = (db) => { store = db; };
 
 // A Cartrack não diz o número de lugares: a carrinha de 9 lugares reconhece-se pelo modelo, confirmado com a frota
 // real a 17/12/2026 (Vito, Viano, Tourneo Custom, Proace/Proace Verso, Spacetourer, Jumpy, Vivaro, Transporter,
@@ -47,6 +51,13 @@ export async function ctGet(path, timeout = 60000) {
 /** Tipo, marca e modelo de cada viatura (GET /vehicles, paginado). Se falhar, segue sem eles (tudo aparece como carro). */
 async function fleetDetails(base, key) {
   if (details && details.key === key && Date.now() - details.at < DETAILS_MS) return details.map;
+  if (store) {
+    try {
+      const row = await store.get("SELECT value FROM settings WHERE key='ct_vehicles'");
+      const saved = row ? JSON.parse(row.value) : null;
+      if (saved && saved.key === key && Date.now() - saved.at < DETAILS_DB_MS) { details = { at: Date.now(), key, map: new Map(saved.rows) }; return details.map; }
+    } catch { /* segue para a Cartrack */ }
+  }
   const map = new Map();
   try {
     for (let page = 1; page <= 10; page++) {
@@ -59,6 +70,9 @@ async function fleetDetails(base, key) {
     }
   } catch { /* sem ficha: segue só com o estado */ }
   details = { at: Date.now(), key, map };
+  if (store && map.size) {
+    try { await store.run("INSERT OR REPLACE INTO settings(key, value) VALUES ('ct_vehicles', ?)", [JSON.stringify({ at: Date.now(), key, rows: [...map] })]); } catch { /* só cache */ }
+  }
   return map;
 }
 

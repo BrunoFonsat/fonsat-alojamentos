@@ -53,12 +53,18 @@ const dayOf = (d) => d.toISOString().slice(0, 10);
 const daysIn = (from, to) => { const out = []; for (let t = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()); t < +to; t += DAY) out.push(dayOf(new Date(t))); return out; };
 const dayEnd = (day) => +new Date(`${day}T00:00:00Z`) + DAY;
 /** Precisa de copiar? Dia fechado já copiado depois de fechar: nunca. Dia em curso: se a cópia tiver mais de 15 min (ou se forçar). */
-async function needs(db, kind, day, force) {
-  const row = await db.get('SELECT synced_at FROM fleet_sync WHERE kind=? AND day=?', [kind, day]);
-  if (!row) return true;
-  const at = +new Date(row.synced_at);
+const needsAt = (syncedAt, day, force) => {
+  if (!syncedAt) return true;
+  const at = +new Date(syncedAt);
   if (at >= dayEnd(day) + CLOSE_MS) return false;
   return force || Date.now() - at > FRESH_MIN * 60e3;
+};
+/** Dias do período que faltam copiar — uma só consulta (antes era uma por dia: 30–60 idas ao Turso em cada abertura). */
+async function missingDays(db, kind, days, force) {
+  if (!days.length) return [];
+  const rows = await db.all('SELECT day, synced_at FROM fleet_sync WHERE kind=? AND day >= ? AND day <= ?', [kind, days[0] < days.at(-1) ? days[0] : days.at(-1), days[0] < days.at(-1) ? days.at(-1) : days[0]]);
+  const at = new Map(rows.map((r) => [r.day, r.synced_at]));
+  return days.filter((d) => needsAt(at.get(d), d, force));
 }
 const mark = (db, kind, day) => db.run('INSERT OR REPLACE INTO fleet_sync(kind, day, synced_at) VALUES (?,?,?)', [kind, day, new Date().toISOString()]);
 /** Vários INSERT de uma vez (uma só ida à base de dados; importante no Turso). */
@@ -101,8 +107,7 @@ export const TRIPS_BUDGET_MS = 20000; // no Vercel um pedido não pode demorar m
 /** Garante as viagens copiadas para os dias do período (~1 s por dia em falta; mais recentes primeiro). Devolve quantos dias ficaram por copiar. */
 async function ensureTrips(db, from, to, force, budget = TRIPS_BUDGET_MS) {
   const until = Date.now() + budget;
-  const want = [];
-  for (const day of daysIn(from, to).reverse()) if (await needs(db, 'trips', day, force)) want.push(day);
+  const want = await missingDays(db, 'trips', daysIn(from, to).reverse(), force);
   let left = want.length;
   for (const day of want) {
     if (Date.now() > until) break;
@@ -138,8 +143,7 @@ async function runFills(db) {
   catch (e) { sync.error = e.message; sync.queue = []; } finally { sync.running = false; }
 }
 async function ensureFills(db, from, to, force) {
-  const want = [];
-  for (const day of daysIn(from, to)) if (await needs(db, 'fills', day, force)) want.push(day);
+  const want = await missingDays(db, 'fills', daysIn(from, to), force);
   for (const d of want.reverse()) if (!sync.queue.includes(d)) sync.queue.push(d); // mais recentes primeiro
   if (sync.queue.length) runFills(db); // em segundo plano
   return { pending: sync.queue.length, error: sync.error };
@@ -254,7 +258,7 @@ export async function fleetRoute(db, q) {
   const force = q.refresh === '1';
   await ensureTrips(db, from, to, force);
   const k = plateKey(plate), days = daysIn(from, to);
-  for (const day of days) if (await needs(db, `pts:${k}`, day, force)) await once(`pts|${k}|${day}`, () => syncPointsDay(db, plate, day));
+  for (const day of await missingDays(db, `pts:${k}`, days, force)) await once(`pts|${k}|${day}`, () => syncPointsDay(db, plate, day));
   const fromI = from.toISOString(), toI = to.toISOString();
   const pts = [];
   for (const r of await db.all(`SELECT data FROM fleet_points WHERE plate=? AND day IN (${days.map(() => '?').join(',')}) ORDER BY day`, [k, ...days])) {

@@ -5,7 +5,7 @@ import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
-import { fleetStatus } from './cartrack.js';
+import { fleetStatus, useFleetStore } from './cartrack.js';
 import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
 import { alertConfig, saveAlertConfig } from './alertas.js';
 import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
@@ -66,6 +66,7 @@ async function geocode(address) {
 const dayBefore = (d) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
 
 export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE === 'true' || !!process.env.VERCEL, extractContract = contractReader() } = {}) {
+  useFleetStore(db); // ficha das viaturas da Cartrack guardada na BD (1 dia)
   async function requireUser(req) {
     const s = await sessionFrom(db, req);
     if (!s) throw new HttpError(401, 'Sessão terminada. Entre de novo.');
