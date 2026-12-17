@@ -200,7 +200,7 @@ async function lastStatement(db) {
 export async function fuelReport(db, q) {
   const to = q.to ? new Date(q.to) : new Date(), from = q.from ? new Date(q.from) : new Date(+to - 31 * DAY);
   if (Number.isNaN(+from) || Number.isNaN(+to) || from >= to) throw fail(422, 'Período inválido.');
-  if (+to - +from > 92 * DAY + 36e5) throw fail(422, 'Período demasiado longo (máximo 92 dias).');
+  if (+to - +from > 366 * DAY + 36e5) throw fail(422, 'Período demasiado longo (máximo 12 meses).');
   const fromI = from.toISOString(), toI = to.toISOString();
   const fc = (await alertConfig(db)).combustivel.params;
   const MATCH_H = fc.matchH, OVER_PCT = fc.overPct, SENSOR_PCT = fc.sensorPct;

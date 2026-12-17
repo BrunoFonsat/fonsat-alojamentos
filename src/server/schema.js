@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS fleet_trips(id INTEGER PRIMARY KEY, day TEXT NOT NULL
   from_addr TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '', a_lat REAL, a_lng REAL, b_lat REAL, b_lng REAL, driver_id TEXT, driver TEXT);
 CREATE INDEX IF NOT EXISTS fleet_trips_day ON fleet_trips(day);
 CREATE INDEX IF NOT EXISTS fleet_trips_start ON fleet_trips(start);
+-- resumo por dia (UTC) e viatura, feito a partir das viagens copiadas: períodos longos (até 12 meses) leem 1 linha por viatura/dia em vez de cada viagem
+CREATE TABLE IF NOT EXISTS fleet_day(day TEXT NOT NULL, plate TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(day, plate));
 -- pontos da rota por matrícula e dia (JSON: [lat, lng, km/h, hora, acima do limite 0/1, limite])
 -- extrato de combustível Cepsa/Moeve: do cartão só o rótulo (matrícula, FONSECA01…, 515798002A…) e os 4 últimos dígitos
 CREATE TABLE IF NOT EXISTS fuel_tx(id INTEGER PRIMARY KEY, op TEXT NOT NULL UNIQUE, label TEXT NOT NULL, last4 TEXT NOT NULL DEFAULT '', at TEXT NOT NULL,

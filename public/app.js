@@ -1289,7 +1289,7 @@ function viewMap() {
 // O servidor guarda tudo por dia: dias anteriores nunca se pedem de novo à Cartrack; o dia de hoje no máximo a cada 15 min.
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 // período: Hoje, Este mês (do dia 1 até agora), um mês fechado (dia 1 ao último dia) ou um período livre
-const FV_PERIODS = [['1', 'Hoje'], ['m', 'Este mês'], ['p', 'Período']];
+const FV_PERIODS = [['1', 'Hoje'], ['m', 'Este mês'], ['a', 'Este ano'], ['y', 'Últimos 12 meses'], ['p', 'Período']];
 const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 /** Mês i meses atrás → { from: 'AAAA-MM-01', to: último dia, label: 'novembro 2026' }. */
 const fvMonth = (back) => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - back, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0); return { from: isoDay(d), to: isoDay(last), label: `${MONTHS_PT[d.getMonth()]} ${d.getFullYear()}` }; };
@@ -1304,6 +1304,8 @@ function fvRange() {
   const now = new Date(), today = dayStart(isoDay(now));
   if (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo && mem.fvFrom <= mem.fvTo) return { from: dayStart(mem.fvFrom), to: new Date(+dayStart(mem.fvTo) + 864e5) };
   if (mem.fvDays === '1') return { from: today, to: now };
+  if (mem.fvDays === 'a') return { from: new Date(now.getFullYear(), 0, 1), to: now }; // desde 1 de janeiro
+  if (mem.fvDays === 'y') return { from: new Date(now.getFullYear() - 1, now.getMonth(), now.getDate() + 1), to: now }; // 12 meses até hoje (dias já copiados não se pedem de novo)
   return { from: new Date(now.getFullYear(), now.getMonth(), 1), to: now }; // «Este mês» (e o antigo «7/30 dias»)
 }
 const hoursLabel = (hrs) => (hrs == null ? 'mais de 30 dias' : hrs >= 48 ? `${Math.floor(hrs / 24)} dias` : `${hrs} h`);
@@ -1337,6 +1339,8 @@ const fvGo = (sec) => { location.hash = `#/rastreioviaturas/${sec}`; };
 const fvOpenRoute = (plate, day) => { mem.fvRoute = { plate: typeof plate === 'string' ? plate : plate.plate, day: day ?? null }; remember(); fvGo('rotas'); };
 const fvPeriodText = () => {
   if (mem.fvDays === '1') return 'Hoje';
+  if (mem.fvDays === 'a') return `Este ano (${new Date().getFullYear()})`;
+  if (mem.fvDays === 'y') return 'Últimos 12 meses';
   if (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo) {
     const f = dayStart(mem.fvFrom), last = new Date(f.getFullYear(), f.getMonth() + 1, 0);
     if (mem.fvFrom.endsWith('-01') && mem.fvTo === isoDay(last)) return `${MONTHS_PT[f.getMonth()]} ${f.getFullYear()}`; // mês fechado
@@ -1430,7 +1434,7 @@ function fvRisk(sec) {
   return box;
 }
 function viewFleetPage(sec) {
-  if (!['1', 'm', 'p'].includes(mem.fvDays)) mem.fvDays = 'm'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
+  if (!['1', 'm', 'a', 'y', 'p'].includes(mem.fvDays)) mem.fvDays = 'm'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
   if (mem.fvDays === 'p') { mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvTo ??= isoDay(new Date()); }
   const { from, to } = fvRange();
   const key = `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
@@ -1740,6 +1744,7 @@ const monthBack = (d) => { const y = d.getFullYear(), m = d.getMonth() - 1, last
 /** Período atual vs o mesmo período no mês anterior (mês fechado → mês anterior inteiro). */
 async function fvCompare(from, to) {
   const whole = from.getDate() === 1 && from.getHours() === 0 && to.getDate() === 1 && to.getHours() === 0 && +to - +from > 27 * 864e5;
+  if (!whole && +to - +from > 32 * 864e5) return null; // períodos longos (ano, 12 meses): sem «vs mês anterior»
   const pfrom = monthBack(from), pto = whole ? new Date(from) : monthBack(to);
   try { return await api('GET', `/api/frota/comparar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&pfrom=${encodeURIComponent(pfrom.toISOString())}&pto=${encodeURIComponent(pto.toISOString())}`); }
   catch { return null; }

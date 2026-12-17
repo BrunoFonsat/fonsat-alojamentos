@@ -157,7 +157,7 @@ test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito
     assert.ok(tripsCalls() > n1 && tripsCalls() <= n1 + 2); // só hoje (e ontem, se ainda não fechou)
     await fillsIdle();
     // período demasiado longo: erro claro
-    assert.equal((await m('GET', `/api/frota/resumo?from=${new Date(now - 200 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`)).status, 422);
+    assert.equal((await m('GET', `/api/frota/resumo?from=${new Date(now - 400 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`)).status, 422);
     // rota: viagens + pontos (sem 0,0), excesso marcado, moradas com acentos corrigidos, motorista por viagem
     const rq = `/api/frota/rota?plate=AA-00-AA&from=${new Date(t2 - H).toISOString()}&to=${new Date(now).toISOString()}`;
     r = await g('GET', rq);

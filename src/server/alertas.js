@@ -76,9 +76,15 @@ const MADRID = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hou
 const WD = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 const mins = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 /** Em que alertas «fora de horas» cai a viagem (índices das janelas). Hora de Espanha; a janela que passa da meia-noite pertence ao dia em que começa. */
-export function offWindows(isoStart, windows) {
+/** Dia da semana (1 = segunda … 7 = domingo) e minuto do dia, na hora de Espanha. */
+export function madridDowMin(isoStart) {
   const parts = Object.fromEntries(MADRID.formatToParts(new Date(isoStart)).map((x) => [x.type, x.value]));
-  const day = WD[parts.weekday], prev = day === 1 ? 7 : day - 1, m = Number(parts.hour) * 60 + Number(parts.minute);
+  return [WD[parts.weekday], Number(parts.hour) * 60 + Number(parts.minute)];
+}
+export function offWindows(isoStart, windows) { const [d, m] = madridDowMin(isoStart); return offWindowsAt(d, m, windows); }
+/** O mesmo que offWindows, a partir do dia da semana e do minuto já calculados (resumos diários). */
+export function offWindowsAt(day, m, windows) {
+  const prev = day === 1 ? 7 : day - 1;
   const out = [];
   (windows ?? []).forEach((w, i) => {
     const a = mins(w.from), b = mins(w.to), has = (d) => w.days.includes(d);
