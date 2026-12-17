@@ -1560,8 +1560,7 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
       kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > (d.silentLimitH ?? d.stopH)).length} sem sinal`, stopped.length ? 'bad' : '')),
     h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
     h('div', { class: 'fvgrid2' },
-      top('Maior consumo (L/100 km)', 'viaturas', V.filter((v) => v.l100 != null).sort((a, b) => b.l100 - a.l100).slice(0, 5),
-        [['Viatura', { t: 'L/100 km', n: true }, { t: 'Km', n: true }], (v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(fmt1(v.l100), true), td(num(v.km, 0), true))]),
+      fvTopConsumo(V, from, to),
       top('Mais quilómetros', 'viaturas', V.slice().sort((a, b) => b.km - a.km).slice(0, 5),
         [['Viatura', { t: 'Km', n: true }, { t: 'Viagens', n: true }], (v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(num(v.km, 0), true), td(String(v.trips), true))]),
       top('Condução: mais tempo acima do limite', 'motoristas', D2.filter((x) => x.overPct != null && x.km >= 50).sort((a, b) => b.overPct - a.overPct).slice(0, 5),
@@ -1571,6 +1570,40 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
   fvAlertSummary(d, stopped, from, to).then((s) => { if (alerts.isConnected) alerts.replaceChildren(...s.map(([sec, n, label, sub, cls]) => {
     const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el;
   })); });
+}
+/** Painel › Maior consumo: por carro (L/100 km da Cartrack) ou por cartão de combustível (litros do extrato, com a viatura associada ou o aviso). */
+function fvTopConsumo(V, from, to) {
+  const byCard = mem.fvTopBy === 'cartao';
+  const body = h('div');
+  const sec = h('section', { class: 'panel' },
+    h('div', { class: 'fvhd' }, h('h3', 'Maior consumo'), seg([['carro', 'Carro'], ['cartao', 'Cartão']], byCard ? 'cartao' : 'carro', (k) => { mem.fvTopBy = k; remember(); render(); }),
+      h('a', { class: 'small', href: `#/rastreioviaturas/${byCard ? 'combustivel' : 'viaturas'}`, onclick: () => { if (byCard) { mem.fuTab = 'cartoes'; remember(); } } }, 'Ver tudo →')),
+    body);
+  if (!byCard) {
+    const rows = V.filter((v) => v.l100 != null).sort((a, b) => b.l100 - a.l100).slice(0, 5);
+    body.append(rows.length ? table(['Viatura', { t: 'L/100 km', n: true }, { t: 'Km', n: true }], rows.map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(fmt1(v.l100), true), td(num(v.km, 0), true)))) : h('p', { class: 'muted small' }, 'Sem dados neste período.'));
+    return sec;
+  }
+  body.append(h('p', { class: 'muted small' }, 'A carregar os extratos…'));
+  const fk = fvKey(from, to);
+  (fuCache?.key === fk ? Promise.resolve(fuCache.data) : fuelFetch(from, to).then((x) => { fuCache = { key: fk, data: x }; return x; })).then((f) => {
+    if (!body.isConnected) return;
+    const alias = new Map(f.cards.filter((c) => c.alias).map((c) => [c.label, c.alias.replace(/[^A-Z0-9]/gi, '')]));
+    const name = (l) => { const m = /^(\d{6,})-(\d{4})$/.exec(l), al = alias.get(l); return m ? (al ? `${m[1]}${al}` : `${m[1]} · …${m[2]}`) : l; };
+    const mis = new Map((f.officeMismatch ?? []).map((x) => [x.label, x]));
+    const g = new Map();
+    for (const r of f.rows) { const e = g.get(r.label) ?? { label: r.label, l: 0, eur: 0, plates: new Set(), person: null, loose: 0 }; e.l += r.litres; e.eur += r.amount; if (r.plate) e.plates.add(r.plate); if (r.person) e.person = r.person; if (r.status === 'por_associar') e.loose++; g.set(r.label, e); }
+    const list = [...g.values()].sort((a, b) => b.l - a.l).slice(0, 5);
+    const veh = (e) => {
+      const m = mis.get(e.label), off = f.officeByLabel?.[e.label];
+      if (m) return [h('b', m.app?.plate && m.app.plate !== '—' ? m.app.plate : [...e.plates].join(', ') || '—'), h('div', chip('warn', `noutra viatura · folha: ${m.office.plate}`))];
+      if (e.loose && !e.plates.size) return [chip('bad', 'sem viatura'), off ? h('div', { class: 'muted small' }, `folha: ${off.plate}`) : null];
+      return [h('b', [...e.plates].join(', ') || e.person || '—'), e.plates.size && e.person ? h('div', { class: 'muted small' }, e.person) : null];
+    };
+    body.replaceChildren(list.length ? table(['Cartão', 'Viatura', { t: 'Litros', n: true }, { t: '€', n: true }], list.map((e) => h('tr', { class: 'link', onclick: () => { mem.fuTab = mis.has(e.label) ? 'alertas' : e.loose ? 'associar' : 'cartoes'; remember(); fvGo('combustivel'); } },
+      h('td', h('b', name(e.label))), h('td', ...veh(e)), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : h('p', { class: 'muted small' }, 'Sem extratos neste período.'));
+  }).catch(() => { if (body.isConnected) body.replaceChildren(h('p', { class: 'muted small' }, 'Não foi possível carregar os extratos de combustível.')); });
+  return sec;
 }
 /** Contagens dos alertas ligados (pede quilometragem e combustível se ainda não estiverem em memória). */
 async function fvAlertSummary(d, stopped, from, to) {
@@ -1904,9 +1937,11 @@ function fuelBody(d, reload, openRoute) {
   // administrativos: o extrato só traz «515798002-»; mostra «515798002A» quando a letra está definida, senão «515798002 · …0433»
   const cardName = (label) => { const al = aliasOf.get(label), m = /^(\d{6,})-(\d{4})$/.exec(label); return m ? (al ? `${m[1]}${al}` : `${m[1]} · …${m[2]}`) : al ? `${label} (${al})` : label; };
   const cardCell = (r) => h('td', h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
+  // compacto: data por cima do cartão (a tabela cabe no ecrã sem deslizar)
+  const whenCardCell = (r) => h('td', h('div', { class: 'small muted' }, fleetWhen(new Date(r.at))), h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
   const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : r.person ? h('b', r.person) : h('span', { class: 'muted' }, '—'),
     r.plate && r.person ? h('div', { class: 'small' }, r.person) : null,
-    r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `depósito ${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
+    r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
   const litresCells = (r) => [h('td', { class: 'n' }, num(r.litres, 1), r.tank ? h('div', { class: `small ${r.litres > r.tank * 1.05 ? 'fvbad' : 'muted'}` }, `${Math.round((r.litres / r.tank) * 100)}% do depósito`) : null), h('td', { class: 'n' }, r.detected == null ? h('span', { class: 'muted' }, '—') : num(r.detected, 1), r.detectedAt ? h('div', { class: 'muted small' }, hhmm(r.detectedAt)) : null)];
   const routeBtn = (r) => (r.plate && r.model ? h('button', { class: 'btn sm', type: 'button', title: 'Rota da viatura nesse dia', onclick: () => openRoute(r.plate, isoDay(new Date(r.at))) }, 'Rota') : null);
   const stChip = (r) => { const [c, l] = FU_STATUS[r.status] ?? ['', r.status]; return chip(c, l); };
@@ -1974,11 +2009,11 @@ function fuelBody(d, reload, openRoute) {
       table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: 'Detetados pela Cartrack', n: true }], sensors.map((s) => h('tr',
         h('td', h('b', s.plate), s.model ? h('div', { class: 'muted small' }, s.model) : null), td(s.card, true), td(num(s.cardL, 0), true), h('td', { class: 'n' }, chip('warn', String(s.detected))))))));
     add(h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${d.params.matchH} h antes ou depois). «Litros a mais» = mais de ${d.params.overPct}% e mais de ${d.params.overMinL} L acima do detetado. Abaixo de ${d.params.smallL} L a centralina pode não detetar, por isso não é alerta.`),
-      alerts.length ? table(['Data / hora', 'Cartão', 'Viatura', 'Posto', 'Produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], alerts.map((r) => h('tr',
-        td(fleetWhen(new Date(r.at))), cardCell(r), vehCell(r), h('td', { class: 'small' }, r.place || '—'), h('td', { class: 'small' }, r.products.join(' + ')),
+      alerts.length ? h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], alerts.map((r) => h('tr',
+        whenCardCell(r), vehCell(r), fuPlaceCell(r),
         ...litresCells(r),
         h('td', r.reasons.map((x) => h('div', chip('bad', FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, r.habitualSource === 'config' ? ` a viatura é a ${FU_FUEL[r.habitual]} (configurado)` : ` costuma ser ${FU_FUEL[r.habitual]} (pelos extratos; confirme em «Configurações da frota»)`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
-        h('td', routeBtn(r)))))
+        h('td', routeBtn(r))))))
         : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
   }
   if (mem.fuTab === 'associar') {
@@ -2046,7 +2081,7 @@ function fuelBody(d, reload, openRoute) {
       byPerson.size ? fold(`Por pessoa (${new Set([...byPerson.values()].map((e) => e.person)).size})`, table(['Pessoa', 'Mês', 'Cartões', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }],
         [...byPerson.values()].sort((x, y) => x.person.localeCompare(y.person, 'pt') || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', e.person)), td(monthLabel(e.month)), td([...e.cards].join(', ')), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null,
       byMonth.size ? fold('Por mês', table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((x, y) => x.label.localeCompare(y.label) || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', cardName(e.label))), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null,
-      rows.length ? fold(`Transações (${rows.length})`, fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn)) : null);
+      rows.length ? fold(`Transações (${rows.length})`, fuTable(rows, whenCardCell, vehCell, litresCells, stChip, routeBtn)) : null);
   }
   if (mem.fuTab === 'semcartrack') {
     const g = new Map();
@@ -2054,7 +2089,42 @@ function fuelBody(d, reload, openRoute) {
     add(h('p', { class: 'muted small' }, 'Abastecimentos em carros sem centralina Cartrack (carros de funcionário, alugados, ou matrículas que não estão na Cartrack): não há com que comparar, mostram-se os totais.'),
       g.size ? table(['Cartão', 'Viatura', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...g.values()].sort((a, b) => b.eur - a.eur).map((e) => h('tr', cardCell(e.r), vehCell(e.r), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : h('p', { class: 'muted' }, 'Nenhum neste período.'));
   }
-  if (mem.fuTab === 'todas') add(fuTable(R.slice().sort((a, b) => (a.at < b.at ? 1 : -1)), cardCell, vehCell, litresCells, stChip, routeBtn));
+  if (mem.fuTab === 'todas') {
+    const byVeh = mem.fuView === 'viatura';
+    add(h('div', { class: 'toolbar' }, seg([['lista', 'Lista'], ['viatura', 'Por viatura']], byVeh ? 'viatura' : 'lista', (k) => { mem.fuView = k; remember(); render(); })));
+    const sorted = R.slice().sort((a, b) => (a.at < b.at ? 1 : -1));
+    if (!byVeh) add(fuTable(sorted, whenCardCell, vehCell, litresCells, stChip, routeBtn));
+    else {
+      // uma linha por viatura (ou pessoa / cartão sem viatura); ao clicar abre os abastecimentos logo por baixo
+      const g = new Map();
+      for (const r of sorted) {
+        const k = r.plate ? `p:${r.plate}` : r.person ? `w:${r.person}` : `c:${r.label}`;
+        const e = g.get(k) ?? { k, r, rows: [], l: 0, eur: 0, al: 0, ok: 0 };
+        e.rows.push(r); e.l += r.litres; e.eur += r.amount; if (r.status === 'alerta') e.al++; if (r.status === 'ok') e.ok++; g.set(k, e);
+      }
+      const open = mem.fuOpen ?? (mem.fuOpen = []);
+      const list = [...g.values()].sort((a, b) => b.al - a.al || b.eur - a.eur);
+      const trs = [];
+      for (const e of list) {
+        const isOpen = open.includes(e.k);
+        const name = e.r.plate ? e.r.plate : e.r.person ? e.r.person : `${cardName(e.r.label)} (sem viatura)`;
+        const sub = e.r.plate ? [e.r.model, e.r.person].filter(Boolean).join(' · ') : e.r.person ? 'sem viatura' : FU_KIND[e.r.kind];
+        const more = h('tr', { class: 'fvmore', hidden: !isOpen }, h('td', { colspan: 7 }, isOpen ? fuTable(e.rows, whenCardCell, vehCell, litresCells, stChip, routeBtn) : null));
+        const row = h('tr', { class: 'link', tabindex: 0, 'aria-expanded': String(isOpen), onclick: () => {
+          const i = open.indexOf(e.k); if (i >= 0) open.splice(i, 1); else open.push(e.k); remember();
+          const now = open.includes(e.k); row.setAttribute('aria-expanded', String(now)); row.querySelector('.caret').textContent = now ? '▾' : '▸';
+          more.hidden = !now; if (now && !more.firstChild.firstChild) more.firstChild.append(fuTable(e.rows, whenCardCell, vehCell, litresCells, stChip, routeBtn));
+        }, onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); row.click(); } } },
+          h('td', h('span', { class: 'caret' }, isOpen ? '▾' : '▸'), ' ', h('b', name), sub ? h('div', { class: 'muted small' }, sub) : null),
+          td(String(e.rows.length), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true),
+          h('td', e.al ? chip('bad', `${e.al} alerta${e.al > 1 ? 's' : ''}`) : h('span', { class: 'muted small' }, '—')),
+          h('td', { class: 'small muted' }, e.ok ? `${e.ok} conferem` : ''), h('td'));
+        trs.push(row, more);
+      }
+      add(h('p', { class: 'muted small' }, `${list.length} viaturas, pessoas ou cartões sem viatura. Clique numa linha para ver os abastecimentos.`),
+        table(['Viatura', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, 'Alertas', 'Cartrack', ''], trs));
+    }
+  }
 
   const pct = T.checkable ? Math.round((T.ok / T.checkable) * 100) : null;
   const fb = d.fallback ? alert('info', h('span', `O período escolhido (${fvPeriodText()}) ainda não tem extrato da Cepsa. A mostrar ${d.fallback.label} — o último extrato importado. `,
@@ -2097,10 +2167,12 @@ function bulkLinkDialog(list, reload) {
       td(`${s.hits} de ${s.of}`, true), td(dateLabel(s.since))))),
     out, h('div', { class: 'toolbar' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Cancelar'))));
 }
-function fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn) {
-  return table(['Data / hora', 'Cartão', 'Viatura', 'Posto', 'Produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, { t: '€', n: true }, 'Estado', ''], rows.map((r) => h('tr',
-    td(fleetWhen(new Date(r.at))), cardCell(r), vehCell(r), h('td', { class: 'small' }, r.place || '—'), h('td', { class: 'small' }, r.products.join(' + ')),
-    ...litresCells(r), td(eur(r.amount, 2), true), h('td', stChip(r)), h('td', routeBtn(r)))));
+/** Posto por cima do produto (coluna única, compacta). */
+const fuPlaceCell = (r) => h('td', { class: 'small fuplace' }, h('div', r.place || '—'), h('div', { class: 'muted' }, r.products.join(' + ')));
+function fuTable(rows, whenCardCell, vehCell, litresCells, stChip, routeBtn) {
+  return h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, { t: '€', n: true }, 'Estado', ''], rows.map((r) => h('tr',
+    whenCardCell(r), vehCell(r), fuPlaceCell(r),
+    ...litresCells(r), td(eur(r.amount, 2), true), h('td', stChip(r)), h('td', routeBtn(r))))));
 }
 
 // ---------- Quilometragem (separador do Rastreio) e Configurações da frota (regras «X km em N dias») ----------

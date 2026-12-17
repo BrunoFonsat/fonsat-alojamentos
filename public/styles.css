@@ -460,3 +460,10 @@ dialog.dlg.wide{width:min(1100px,96vw);max-width:96vw}
 .officeimp details.fold{margin-top:10px}
 .officeimp .table-wrap,.officeimp details.fold{overflow-x:auto}
 .officeimp td{vertical-align:top}
+
+/* combustível: tabelas compactas (cabem no ecrã) e vista por viatura */
+.futbl th,.futbl td{padding:9px 10px;white-space:normal}
+.futbl td:first-child{min-width:120px}.futbl td:nth-child(2){min-width:160px}.futbl td.fuplace{min-width:150px;max-width:230px}
+.futbl td.n{white-space:nowrap}
+tr.fvmore>td{background:#fafbfc;padding:6px 8px 12px}
+.caret{display:inline-block;width:1em;color:var(--mut)}
