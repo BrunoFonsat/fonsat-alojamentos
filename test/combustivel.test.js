@@ -117,6 +117,21 @@ test('combustível: importar (sem duplicar), conciliar com a Cartrack, alertas, 
     assert.equal((await m('POST', '/api/frota/combustivel/cartao', { label: 'NAOEXISTE', type: 'frota', plate: 'X', since: '2026-10-01' })).status, 404);
     assert.equal((await m('POST', '/api/frota/combustivel/cartao', { label: 'FONSECA01', type: 'frota', plate: '', since: '2026-10-01' })).status, 422);
     assert.equal((await d('GET', q)).status, 404);
+    // combustível de cada viatura (Configurações da frota): sugestão dos extratos; o configurado manda no «combustível errado»
+    assert.equal((await d('GET', '/api/frota/combustivel/tipos')).status, 404);
+    let tp = await g('GET', '/api/frota/combustivel/tipos');
+    assert.equal(tp.status, 200, JSON.stringify(tp.json));
+    assert.deepEqual((({ plate, fuel, suggestion, tank }) => ({ plate, fuel, suggestion, tank }))(tp.json.vehicles[0]), { plate: 'AA-00-AA', fuel: null, suggestion: 'gasoleo', tank: 50 });
+    assert.equal((await g('POST', '/api/frota/combustivel/tipos', { plate: 'AA-00-AA', fuel: 'hidrogenio' })).status, 422);
+    assert.equal(at('10').tank, 50); assert.equal(at('19').habitualSource, 'extrato');
+    assert.equal((await g('POST', '/api/frota/combustivel/tipos', { items: [{ plate: 'AA-00-AA', fuel: 'gasolina' }] })).status, 200);
+    tp = await m('GET', '/api/frota/combustivel/tipos');
+    assert.equal(tp.json.vehicles[0].fuel, 'gasolina'); assert.equal(tp.json.vehicles[0].by, 'Gestor');
+    r = await g('GET', q);
+    assert.ok(!at('19').reasons.includes('combustivel_errado'));
+    assert.ok(at('10').reasons.includes('combustivel_errado')); assert.equal(at('10').habitualSource, 'config'); assert.equal(at('10').fuelType, 'gasolina');
+    assert.equal((await g('POST', '/api/frota/combustivel/tipos', { plate: 'AA-00-AA', fuel: '' })).status, 200); // apagar volta à sugestão
+    assert.equal((await g('GET', '/api/frota/combustivel/tipos')).json.vehicles[0].fuel, null);
   } finally {
     await fillsIdle();
     server.close(); ct.close(); resetFleetCache();

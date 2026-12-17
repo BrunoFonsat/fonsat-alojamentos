@@ -7,7 +7,7 @@ import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from
 import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus } from './cartrack.js';
 import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
-import { importCepsa, fuelReport, linkCard, unlinkCard } from './combustivel.js';
+import { importCepsa, fuelReport, linkCard, unlinkCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -1270,6 +1270,8 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         if (m === 'GET' && p === '/api/frota/combustivel') return send(res, 200, await fuelReport(db, Object.fromEntries(u0.searchParams)));
         if (m === 'POST' && p === '/api/frota/combustivel/importar') return send(res, 200, await importCepsa(db, u, await readJson(req)));
         if (m === 'POST' && p === '/api/frota/combustivel/cartao') return send(res, 200, await linkCard(db, u, await readJson(req)));
+        if (m === 'GET' && p === '/api/frota/combustivel/tipos') return send(res, 200, await vehicleFuels(db));
+        if (m === 'POST' && p === '/api/frota/combustivel/tipos') return send(res, 200, await setVehicleFuel(db, u, await readJson(req)));
         if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await unlinkCard(db, await readJson(req)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
       throw new HttpError(404, 'Não encontrado.');

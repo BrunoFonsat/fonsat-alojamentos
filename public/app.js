@@ -1284,7 +1284,7 @@ function viewFleetPage() {
   let refreshing = false;
   const page = h('div', { class: 'fv' },
     h('div', { class: 'head' }, h('div', h('h1', 'Rastreio de viaturas'), h('div', { class: 'sub' }, 'Dados da Cartrack · consumo, motoristas, viagens sem cartão, viaturas paradas e rotas')),
-      h('div', { class: 'toolbar' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => fleetSettings(() => { if (mem.fvTab === 'km') render(); }) }, icon('gear'), ' Configurações da frota'), h('a', { class: 'btn ghost', href: '#/mapa' }, icon('map'), ' Mapa'))),
+      h('div', { class: 'toolbar' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => fleetSettings(() => { if (mem.fvTab === 'km' || mem.fvTab === 'combustivel') render(); }) }, icon('gear'), ' Configurações da frota'), h('a', { class: 'btn ghost', href: '#/mapa' }, icon('map'), ' Mapa'))),
     h('div', { class: 'toolbar' }, seg(FV_PERIODS, mem.fvDays, (v) => { mem.fvDays = v; remember(); render(); }), datesBar,
       h('button', { class: 'btn sm ghost', type: 'button', title: `Vai já à Cartrack buscar os dados de hoje (sem esperar os ${15} min)`, onclick: () => { if (!refreshing) { refreshing = true; load(true); } } }, 'Atualizar agora'), stamp),
     routeBox, body);
@@ -1439,7 +1439,8 @@ const FU_REASON = {
 };
 const FU_STATUS = { ok: ['', 'confere'], alerta: ['bad', 'alerta'], pequeno: ['', 'pequeno (< 8 L)'], sem_cartrack: ['s', 'sem Cartrack'], por_associar: ['warn', 'por associar'], sem_carro: ['s', 'sem carro'], adblue: ['s', 'AdBlue'], sensor: ['warn', 'centralina não deteta'] };
 const FU_KIND = { matricula: 'Com matrícula', generico: 'Genérico', administrativo: 'Administrativo' };
-const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina' };
+const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina', eletrico: 'elétrico' };
+const FU_TYPE = { gasoleo: 'Gasóleo', gasolina: 'Gasolina', eletrico: 'Elétrico' };
 let fuCache = null; // { key, data }
 const fileToB64 = (f) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => ko(new Error('Não foi possível ler o ficheiro.')); r.readAsDataURL(f); });
 
@@ -1485,8 +1486,9 @@ function fuelBody(d, reload, openRoute) {
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
   const cardCell = (r) => h('td', h('b', r.label), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
-  const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : h('span', { class: 'muted' }, '—'), r.model ? h('div', { class: 'muted small' }, r.model) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
-  const litresCells = (r) => [td(num(r.litres, 1), true), h('td', { class: 'n' }, r.detected == null ? h('span', { class: 'muted' }, '—') : num(r.detected, 1), r.detectedAt ? h('div', { class: 'muted small' }, hhmm(r.detectedAt)) : null)];
+  const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : h('span', { class: 'muted' }, '—'),
+    r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `depósito ${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
+  const litresCells = (r) => [h('td', { class: 'n' }, num(r.litres, 1), r.tank ? h('div', { class: `small ${r.litres > r.tank * 1.05 ? 'fvbad' : 'muted'}` }, `${Math.round((r.litres / r.tank) * 100)}% do depósito`) : null), h('td', { class: 'n' }, r.detected == null ? h('span', { class: 'muted' }, '—') : num(r.detected, 1), r.detectedAt ? h('div', { class: 'muted small' }, hhmm(r.detectedAt)) : null)];
   const routeBtn = (r) => (r.plate && r.model ? h('button', { class: 'btn sm', type: 'button', title: 'Rota da viatura nesse dia', onclick: () => openRoute(r.plate, isoDay(new Date(r.at))) }, 'Rota') : null);
   const stChip = (r) => { const [c, l] = FU_STATUS[r.status] ?? ['', r.status]; return chip(c, l); };
 
@@ -1529,7 +1531,7 @@ function fuelBody(d, reload, openRoute) {
       alerts.length ? table(['Data / hora', 'Cartão', 'Viatura', 'Posto', 'Produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], alerts.map((r) => h('tr',
         td(fleetWhen(new Date(r.at))), cardCell(r), vehCell(r), h('td', { class: 'small' }, r.place || '—'), h('td', { class: 'small' }, r.products.join(' + ')),
         ...litresCells(r),
-        h('td', r.reasons.map((x) => h('div', chip('bad', FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, ` costuma ser ${FU_FUEL[r.habitual]}`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
+        h('td', r.reasons.map((x) => h('div', chip('bad', FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, r.habitualSource === 'config' ? ` a viatura é a ${FU_FUEL[r.habitual]} (configurado)` : ` costuma ser ${FU_FUEL[r.habitual]} (pelos extratos; confirme em «Configurações da frota»)`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
         h('td', routeBtn(r)))))
         : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
   }
@@ -1601,7 +1603,10 @@ function kmTabCount() { const b = [...document.querySelectorAll('.fvtabs button'
 const ruleLabel = (r) => `${num(r.km, 0)} km em ${r.days} dias`;
 
 /** Janela «Configurações da frota»: regras de alerta de quilometragem (master e gestores). */
-function fleetSettings(onChange) {
+function fleetSettings(onDone) {
+  // atualiza a página só ao fechar a janela (e só se algo mudou)
+  let changed = false;
+  const onChange = () => { changed = true; };
   const list = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   const draw = async () => {
     let d;
@@ -1624,7 +1629,37 @@ function fleetSettings(onChange) {
       ...d.rules.map(row), h('h3', 'Nova regra'), row(null));
   };
   draw();
-  dialog('Configurações da frota', h('div', { class: 'kmset' }, list));
+  dialog('Configurações da frota', h('div', { class: 'kmset' }, h('h3', 'Alertas de quilometragem'), list, h('h3', 'Combustível de cada viatura'), fuelTypesSection(onChange)))
+    .addEventListener('close', () => { if (changed) onDone?.(); });
+}
+
+/** Combustível de cada viatura (a Cartrack não o indica): usado no alerta «combustível errado». Pré-preenchido com a sugestão dos extratos. */
+function fuelTypesSection(onChange) {
+  const box = h('div', h('p', { class: 'muted' }, 'A carregar as viaturas…'));
+  const draw = async () => {
+    let d;
+    try { d = await api('GET', '/api/frota/combustivel/tipos'); } catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
+    const opts = (cur) => [h('option', { value: '' }, '— por definir —'), ...Object.entries(d.types).map(([k, l]) => h('option', { value: k, selected: cur === k }, l))];
+    const pending = d.vehicles.filter((v) => !v.fuel && v.suggestion);
+    const out = h('span', { class: 'small', 'aria-live': 'polite' });
+    const save = async (items) => { try { await api('POST', '/api/frota/combustivel/tipos', { items }); fuCache = null; onChange?.(); draw(); } catch (e) { out.textContent = e.message; } };
+    const rows = d.vehicles.map((v) => {
+      const sel = h('select', { 'aria-label': `Combustível de ${v.plate}`, onchange: (e) => save([{ plate: v.plate, fuel: e.target.value }]) }, opts(v.fuel));
+      return h('tr', { 'data-q': plain(`${v.plate} ${v.model}`).replace(/[\s-]/g, '') },
+        h('td', h('b', v.plate), h('div', { class: 'muted small' }, [v.model, v.tank ? `depósito ${num(v.tank, 0)} L` : null].filter(Boolean).join(' · '))),
+        h('td', sel),
+        h('td', { class: 'small' }, v.fuel ? h('span', { class: 'muted' }, `por ${v.by ?? '—'}`) : v.suggestion ? h('span', chip('warn', `sugestão: ${FU_TYPE[v.suggestion]}`), h('span', { class: 'muted' }, ` (${v.fills} abastec.)`), ' ', h('button', { class: 'btn sm', type: 'button', onclick: () => save([{ plate: v.plate, fuel: v.suggestion }]) }, 'Confirmar')) : h('span', { class: 'muted' }, 'sem abastecimentos nos extratos')));
+    });
+    const tbl = table(['Viatura', 'Combustível', 'Sugestão dos extratos'], rows);
+    const find = h('input', { type: 'search', placeholder: 'Pesquisar matrícula ou modelo', 'aria-label': 'Pesquisar viatura', style: 'width:240px', oninput: (e) => { const k = plain(e.target.value).replace(/[\s-]/g, ''); for (const r of rows) r.hidden = !!k && !r.dataset.q.includes(k); } });
+    box.replaceChildren(
+      h('p', { class: 'muted small' }, 'A Cartrack não indica o combustível. Com ele definido, o alerta «combustível errado» compara com o combustível real da viatura (sem ele, usa o habitual dos extratos). Elétrico: qualquer abastecimento de combustível é alerta.'),
+      h('div', { class: 'toolbar' }, find, pending.length ? h('button', { class: 'btn sm', type: 'button', onclick: () => { if (confirm(`Confirmar as ${pending.length} sugestões de uma vez?\n\nA sugestão é o combustível mais pago com o cartão da viatura. Se um cartão estiver a abastecer outro carro, a sugestão fica errada (ex.: uma carrinha a gasóleo com sugestão «Gasolina»). Verifique primeiro as que não batem com o modelo.`)) save(pending.map((v) => ({ plate: v.plate, fuel: v.suggestion }))); } }, `Confirmar as ${pending.length} sugestões`) : null,
+        h('span', { class: 'small muted' }, `${d.vehicles.filter((v) => v.fuel).length} de ${d.vehicles.length} definidas`), out),
+      tbl);
+  };
+  draw();
+  return box;
 }
 
 function kmPane(pane, openRoute) {

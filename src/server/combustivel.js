@@ -123,6 +123,50 @@ export async function unlinkCard(db, body) {
 }
 
 // ---------- conciliação ----------
+/** Combustível habitual por viatura a partir de todos os extratos importados (≥ 3 abastecimentos e ≥ 80% dos litros). */
+async function fuelHabits(db, linkAt, kindOf) {
+  const habit = new Map();
+  const allTx = await db.all('SELECT label, at, product, litres FROM fuel_tx');
+  const vehicleOf = (x) => { const k = kindOf.get(x.label) ?? cardKind(x.label); if (k === 'matricula') return plateKey(x.label); const l = linkAt(x.label, x.at); return l && l.plate ? plateKey(l.plate) : null; };
+  for (const x of allTx) { const p = vehicleOf(x), f = fuelOf(x.product); if (!p || (f !== 'gasoleo' && f !== 'gasolina')) continue; const h = habit.get(p) ?? { gasoleo: 0, gasolina: 0, n: 0 }; h[f] += x.litres; h.n++; habit.set(p, h); }
+  for (const h of habit.values()) { const tot = h.gasoleo + h.gasolina; h.fuel = h.n < 3 ? null : h.gasoleo / tot >= 0.8 ? 'gasoleo' : h.gasolina / tot >= 0.8 ? 'gasolina' : null; }
+  return habit;
+}
+async function linkResolver(db) {
+  const links = await db.all('SELECT * FROM fuel_card_links ORDER BY label, since');
+  const linksBy = new Map();
+  for (const l of links) { if (!linksBy.has(l.label)) linksBy.set(l.label, []); linksBy.get(l.label).push(l); }
+  const linkAt = (label, iso) => { const day = iso.slice(0, 10); let cur = null; for (const l of linksBy.get(label) ?? []) if (l.since <= day) cur = l; return cur; };
+  const kindOf = new Map((await db.all('SELECT label, kind FROM fuel_cards')).map((c) => [c.label, c.kind]));
+  return { linkAt, kindOf };
+}
+export const FUEL_TYPES = { gasoleo: 'Gasóleo', gasolina: 'Gasolina', eletrico: 'Elétrico' };
+/** Lista para «Configurações da frota»: cada viatura com o combustível configurado e a sugestão dos extratos. */
+export async function vehicleFuels(db) {
+  let fleet = [];
+  try { fleet = (await fleetStatus()).vehicles; } catch (e) { throw fail(502, 'Sem ligação à Cartrack para listar as viaturas.'); }
+  const { linkAt, kindOf } = await linkResolver(db);
+  const habit = await fuelHabits(db, linkAt, kindOf);
+  const conf = new Map((await db.all('SELECT * FROM fleet_vehicle_fuel')).map((r) => [plateKey(r.plate), r]));
+  return { types: FUEL_TYPES, vehicles: fleet.map((v) => { const k = plateKey(v.plate), c = conf.get(k), h = habit.get(k);
+    return { plate: v.plate, model: v.model ?? '', tank: v.tank ?? null, fuel: c?.fuel ?? null, by: c?.by_user ?? null, at: c?.at ?? null, suggestion: h?.fuel ?? null, fills: h?.n ?? 0 }; })
+    .sort((a, b) => a.plate.localeCompare(b.plate)) };
+}
+/** Grava o combustível de uma ou várias viaturas ({ plate, fuel } ou { items: [...] }); fuel vazio apaga. */
+export async function setVehicleFuel(db, user, body) {
+  const items = Array.isArray(body?.items) ? body.items : [body];
+  if (!items.length || items.length > 300) throw fail(422, 'Nada para gravar.');
+  const who = user.name ?? user.email, at = new Date().toISOString();
+  for (const it of items) {
+    const plate = plateKey(it?.plate ?? ''), fuel = String(it?.fuel ?? '');
+    if (!plate) throw fail(422, 'Falta a matrícula.');
+    if (fuel && !FUEL_TYPES[fuel]) throw fail(422, 'Combustível inválido.');
+    if (!fuel) await db.run('DELETE FROM fleet_vehicle_fuel WHERE plate=?', [plate]);
+    else await db.run('INSERT INTO fleet_vehicle_fuel(plate, fuel, by_user, at) VALUES (?,?,?,?) ON CONFLICT(plate) DO UPDATE SET fuel=excluded.fuel, by_user=excluded.by_user, at=excluded.at', [plate, fuel, who, at]);
+  }
+  return { ok: true, saved: items.length };
+}
+
 export async function fuelReport(db, q) {
   const to = q.to ? new Date(q.to) : new Date(), from = q.from ? new Date(q.from) : new Date(+to - 31 * DAY);
   if (Number.isNaN(+from) || Number.isNaN(+to) || from >= to) throw fail(422, 'Período inválido.');
@@ -143,12 +187,11 @@ export async function fuelReport(db, q) {
   const linkAt = (label, iso) => { const day = iso.slice(0, 10); let cur = null; for (const l of linksBy.get(label) ?? []) if (l.since <= day) cur = l; return cur; };
   const kindOf = new Map(cards.map((c) => [c.label, c.kind]));
 
-  // combustível habitual de cada viatura (todas as transações já importadas, não só o período)
-  const habit = new Map();
-  const allTx = await db.all('SELECT label, at, product, litres FROM fuel_tx');
-  const vehicleOf = (x) => { const k = kindOf.get(x.label) ?? cardKind(x.label); if (k === 'matricula') return x.label; const l = linkAt(x.label, x.at); return l && l.plate ? plateKey(l.plate) : null; };
-  for (const x of allTx) { const p = vehicleOf(x), f = fuelOf(x.product); if (!p || (f !== 'gasoleo' && f !== 'gasolina')) continue; const h = habit.get(p) ?? { gasoleo: 0, gasolina: 0, n: 0 }; h[f] += x.litres; h.n++; habit.set(p, h); }
-  const habitual = (p) => { const h = habit.get(p); if (!h || h.n < 3) return null; const tot = h.gasoleo + h.gasolina; return h.gasoleo / tot >= 0.8 ? 'gasoleo' : h.gasolina / tot >= 0.8 ? 'gasolina' : null; };
+  // combustível de cada viatura: o configurado em «Configurações da frota»; sem configuração, o habitual dos extratos (sugestão)
+  const habit = await fuelHabits(db, linkAt, kindOf);
+  const conf = new Map((await db.all('SELECT plate, fuel FROM fleet_vehicle_fuel')).map((r) => [plateKey(r.plate), r.fuel]));
+  const habitual = (p) => conf.get(p) ?? habit.get(p)?.fuel ?? null;
+  const habitSource = (p) => (conf.has(p) ? 'config' : habit.get(p)?.fuel ? 'extrato' : null);
 
   // várias linhas do mesmo cartão em 30 min = um abastecimento
   const groups = [];
@@ -170,7 +213,7 @@ export async function fuelReport(db, q) {
       adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
       km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
       linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
-      model: v?.model ?? '', detected: null, detectedAt: null, status: 'ok', reasons: [] };
+      model: v?.model ?? '', tank: v?.tank ?? null, fuelType: plate ? habitual(plate) : null, detected: null, detectedAt: null, status: 'ok', reasons: [] };
     if (!litres) { row.status = 'adblue'; out.push(row); continue; }
     if (!plate) { row.status = kind === 'matricula' ? 'sem_cartrack' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
     if (!v) { row.status = 'sem_cartrack'; out.push(row); continue; }
@@ -179,10 +222,10 @@ export async function fuelReport(db, q) {
     if (c) { c.used = true; row.detected = c.litres; row.detectedAt = c.at; }
     if (!c) { if (litres >= SMALL_L) { row.status = 'alerta'; row.reasons.push('sem_abastecimento'); } else row.status = 'pequeno'; }
     else if (litres > c.litres * (1 + OVER_PCT / 100) && litres - c.litres > OVER_MIN_L) { row.status = 'alerta'; row.reasons.push('litros_a_mais'); }
-    if (v.tank && litres > v.tank * 1.05) { row.status = 'alerta'; if (!row.reasons.includes('acima_deposito')) row.reasons.push('acima_deposito'); row.tank = v.tank; }
+    if (v.tank && litres > v.tank * 1.05) { row.status = 'alerta'; if (!row.reasons.includes('acima_deposito')) row.reasons.push('acima_deposito'); }
     const hab = habitual(plate);
     if (hab && types.some((x) => (x === 'gasoleo' || x === 'gasolina') && x !== hab) && fuelRows.filter((x) => fuelOf(x.product) !== hab).reduce((s, x) => s + x.litres, 0) >= 2) {
-      row.status = 'alerta'; row.reasons.push('combustivel_errado'); row.habitual = hab;
+      row.status = 'alerta'; row.reasons.push('combustivel_errado'); row.habitual = hab; row.habitualSource = habitSource(plate);
     }
     out.push(row);
   }

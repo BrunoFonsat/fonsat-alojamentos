@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS fuel_cards(label TEXT PRIMARY KEY, kind TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS fuel_card_links(id INTEGER PRIMARY KEY, label TEXT NOT NULL, since TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('frota','funcionario','alugado','nenhum')),
   plate TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS fuel_card_links_label ON fuel_card_links(label, since);
+-- combustível de cada viatura da frota (configurado em «Configurações da frota»; a Cartrack não o indica)
+CREATE TABLE IF NOT EXISTS fleet_vehicle_fuel(plate TEXT PRIMARY KEY, fuel TEXT NOT NULL CHECK(fuel IN ('gasoleo','gasolina','eletrico')), by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 -- quilometragem: regras «mais de X km em N dias» (configuração da frota) e alertas tratados (com nota)
 CREATE TABLE IF NOT EXISTS fleet_km_rules(id INTEGER PRIMARY KEY, km REAL NOT NULL, days INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_km_handled(id INTEGER PRIMARY KEY, plate TEXT NOT NULL, rule_id INTEGER NOT NULL, km REAL, note TEXT NOT NULL, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
