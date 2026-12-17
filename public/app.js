@@ -1761,7 +1761,7 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .page{padding:18px 22px;max-width:900px;margin:0 auto}
 @media print{.bar{display:none}.page{padding:0;max-width:none}}
 </style></head><body>
-<div class="bar">Relatório pronto. Na janela de impressão escolha «Guardar como PDF». <button onclick="print()">Imprimir / Guardar PDF</button></div>
+<div class="bar">Relatório pronto. Na janela de impressão escolha «Guardar como PDF». <button type="button">Imprimir / Guardar PDF</button></div>
 <div class="page">
 <div class="top"><img src="${location.origin}/logo.jpg" alt=""><div class="brand">Fonsat<small>Rastreio de viaturas · Combustível</small></div>
 <div class="meta">Emitido em ${esc(now.toLocaleDateString('pt-PT'))} às ${esc(now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }))}<br>por ${esc(user?.name ?? '')}</div></div>
@@ -1792,11 +1792,15 @@ ${l3.map((x) => `<tr><td><div class="pl">${esc(cardName(x.label))}</div></td><td
 </tbody></table>` : '<div class="empty">Nada por confirmar.</div>'}
 <div class="foot"><span>Fonsat · Documento interno e confidencial</span><span>Gerado pela app de alojamentos e frota</span></div>
 </div>
-<script>document.querySelector('img').complete ? setTimeout(() => print(), 300) : document.querySelector('img').addEventListener('load', () => setTimeout(() => print(), 300));<\/script>
 </body></html>`;
   const w = window.open('', '_blank');
   if (!w) { window.alert('O navegador bloqueou a janela do relatório. Permita janelas deste site e tente de novo.'); return; }
   w.document.open(); w.document.write(html); w.document.close();
+  // a política de segurança (CSP) bloqueia scripts escritos na própria janela: o botão e a impressão automática ligam-se daqui
+  const doPrint = () => { w.focus(); w.print(); };
+  w.document.querySelector('.bar button').addEventListener('click', doPrint);
+  const img = w.document.querySelector('img');
+  if (img.complete) setTimeout(doPrint, 300); else { img.addEventListener('load', () => setTimeout(doPrint, 300)); img.addEventListener('error', () => setTimeout(doPrint, 300)); }
 }
 
 /** Controlo de frota do escritório (Excel «CONTROLE FROTA TARJETA»): compara com a app e associa o que coincide. Só master. */
