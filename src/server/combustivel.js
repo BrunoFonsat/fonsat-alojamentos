@@ -72,7 +72,7 @@ export async function parseCepsa(buf) {
     const km = Number(cellText(get('km')));
     const op = cellText(get('op')).trim() || createHash('sha256').update([label, at, litres, cellText(get('product')), cellText(get('amount'))].join('|')).digest('hex').slice(0, 24);
     rows.push({
-      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim().replace(/\s+null$/i, ''), // alguns postos vêm «… null» no extrato country: cellText(get('country')).trim().replace(/^-$/, ''),
+      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim().replace(/\s+null$/i, ''), country: cellText(get('country')).trim().replace(/^-$/, ''),
       product: cellText(get('product')).trim(), litres: Math.round(litres * 100) / 100,
       amount: Number.isFinite(Number(cellText(get('amount')))) ? Math.round(Number(cellText(get('amount'))) * 100) / 100 : null,
       km: Number.isFinite(km) && km > 0 ? km : null,
