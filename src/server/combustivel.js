@@ -20,7 +20,9 @@ const GROUP_MIN = 30;            // várias linhas do mesmo cartão em 30 min = 
 const SUGGEST_MIN = 90;          // sugestão de viatura: abastecimento da Cartrack até 90 min …
 const SUGGEST_PCT = 20;          // … com litros parecidos (±20%)
 
-export const cardKind = (label) => (/^FONSECA\d+$/.test(plateKey(label)) ? 'generico' : /^\d{6,}[A-Z]$/.test(plateKey(label)) ? 'administrativo' : 'matricula');
+export const cardKind = (label) => (/^FONSECA\d+$/.test(plateKey(label)) ? 'generico' : /^\d{6,}[A-Z]?$/.test(plateKey(label)) ? 'administrativo' : 'matricula');
+/** Cartão administrativo sem letra no extrato («515798002-»): cada cartão distingue-se pelos 4 últimos dígitos do número. */
+export const adminLabel = (label, last4) => (/^\d{6,}$/.test(label) && last4 ? `${label}-${last4}` : label);
 /** Produto → tipo: gasóleo, gasolina ou AdBlue (este não conta para litros nem alertas). */
 export const fuelOf = (p) => { const s = String(p ?? '').toUpperCase(); return /ECOBLUE|ADBLUE/.test(s) ? 'adblue' : /DIESEL|GASOLEO|GASÓLEO|GASOIL/.test(s) ? 'gasoleo' : /GASOLINA|OPTIMA 9|SIN PLOMO|95|98/.test(s) ? 'gasolina' : 'outro'; };
 
@@ -73,7 +75,7 @@ export async function parseCepsa(buf) {
     const km = Number(cellText(get('km')));
     const op = cellText(get('op')).trim() || createHash('sha256').update([label, at, litres, cellText(get('product')), cellText(get('amount'))].join('|')).digest('hex').slice(0, 24);
     rows.push({
-      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim().replace(/\s+null$/i, ''), country: cellText(get('country')).trim().replace(/^-$/, ''),
+      op, label: adminLabel(label, cardNo.slice(-4)), last4: cardNo.slice(-4), at, place: cellText(get('place')).trim().replace(/\s+null$/i, ''), country: cellText(get('country')).trim().replace(/^-$/, ''),
       product: cellText(get('product')).trim(), litres: Math.round(litres * 100) / 100,
       amount: Number.isFinite(Number(cellText(get('amount')))) ? Math.round(Number(cellText(get('amount'))) * 100) / 100 : null,
       km: Number.isFinite(km) && km > 0 ? km : null,
@@ -114,6 +116,14 @@ export async function linkCard(db, user, body) {
   if (plate.length > 20) throw fail(422, 'Matrícula inválida.');
   await db.run('DELETE FROM fuel_card_links WHERE label=? AND since=?', [label, since]); // mesma data: substitui
   await db.run('INSERT INTO fuel_card_links(label, since, type, plate, by_user, at) VALUES (?,?,?,?,?,?)', [label, since, type, plate, user.name ?? user.email, new Date().toISOString()]);
+  return { ok: true };
+}
+/** Letra ou nome curto de um cartão administrativo (o extrato só traz «515798002-»). Vazio apaga. */
+export async function nameCard(db, body) {
+  const label = String(body?.label ?? ''), alias = String(body?.alias ?? '').trim().toUpperCase().slice(0, 12);
+  if (!label || !(await db.get('SELECT 1 FROM fuel_cards WHERE label=?', [label]))) throw fail(404, 'Cartão desconhecido.');
+  if (alias && (await db.get('SELECT label FROM fuel_cards WHERE alias=? AND label<>?', [alias, label]))) throw fail(409, `A letra «${alias}» já está noutro cartão.`);
+  await db.run('UPDATE fuel_cards SET alias=? WHERE label=?', [alias || null, label]);
   return { ok: true };
 }
 export async function unlinkCard(db, body) {
@@ -279,7 +289,7 @@ export async function fuelReport(db, q) {
   const cardRows = cards.map((c) => {
     const mine = out.filter((r) => r.label === c.label);
     const hist = (linksBy.get(c.label) ?? []).map((l) => ({ id: l.id, since: l.since, type: l.type, plate: l.plate, by: l.by_user }));
-    return { label: c.label, kind: c.kind, links: hist, current: hist.at(-1) ?? null, n: mine.length, litres: Math.round(mine.reduce((s, r) => s + r.litres, 0) * 10) / 10, amount: Math.round(mine.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+    return { label: c.label, alias: c.alias ?? null, kind: c.kind, links: hist, current: hist.at(-1) ?? null, n: mine.length, litres: Math.round(mine.reduce((s, r) => s + r.litres, 0) * 10) / 10, amount: Math.round(mine.reduce((s, r) => s + r.amount, 0) * 100) / 100,
       alerts: mine.filter((r) => r.status === 'alerta').length };
   });
   const sum = (f) => Math.round(out.filter(f).reduce((s, r) => s + r.litres, 0) * 10) / 10;

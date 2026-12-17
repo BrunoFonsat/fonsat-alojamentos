@@ -79,6 +79,13 @@ export async function openDb(target = process.env.ALOJ_DB_URL || process.env.ALO
     const have = (await db.all(`PRAGMA table_info(${t})`)).map((c) => c.name);
     for (const [c, def] of Object.entries(add)) if (!have.includes(c)) await db.run(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
+  // cartões administrativos importados antes de se separarem pelos 4 últimos dígitos («515798002» → «515798002-0433»)
+  const oldAdmin = await db.all("SELECT DISTINCT label FROM fuel_tx WHERE label NOT GLOB '*[^0-9]*' AND length(label) >= 6");
+  if (oldAdmin.length) {
+    await db.run("UPDATE fuel_tx SET label = label || '-' || last4 WHERE label NOT GLOB '*[^0-9]*' AND length(label) >= 6 AND last4 <> ''");
+    await db.run("DELETE FROM fuel_cards WHERE label NOT GLOB '*[^0-9]*' AND length(label) >= 6");
+    await db.run("INSERT OR IGNORE INTO fuel_cards(label, kind) SELECT DISTINCT label, 'administrativo' FROM fuel_tx WHERE label GLOB '[0-9]*-[0-9]*'");
+  }
   if (!remote) { try { await client.execute('PRAGMA busy_timeout = 5000'); } catch { /* opcional */ } }
   return db;
 }

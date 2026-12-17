@@ -1742,7 +1742,10 @@ function fuelBody(d, reload, openRoute) {
   const pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
-  const cardCell = (r) => h('td', h('b', r.label), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
+  const aliasOf = new Map(d.cards.filter((c) => c.alias).map((c) => [c.label, c.alias]));
+  // administrativos: o extrato só traz «515798002-»; mostra «515798002A» quando a letra está definida, senão «515798002 · …0433»
+  const cardName = (label) => { const al = aliasOf.get(label), m = /^(\d{6,})-(\d{4})$/.exec(label); return m ? (al ? `${m[1]}${al}` : `${m[1]} · …${m[2]}`) : al ? `${label} (${al})` : label; };
+  const cardCell = (r) => h('td', h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
   const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : h('span', { class: 'muted' }, '—'),
     r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `depósito ${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
   const litresCells = (r) => [h('td', { class: 'n' }, num(r.litres, 1), r.tank ? h('div', { class: `small ${r.litres > r.tank * 1.05 ? 'fvbad' : 'muted'}` }, `${Math.round((r.litres / r.tank) * 100)}% do depósito`) : null), h('td', { class: 'n' }, r.detected == null ? h('span', { class: 'muted' }, '—') : num(r.detected, 1), r.detectedAt ? h('div', { class: 'muted small' }, hhmm(r.detectedAt)) : null)];
@@ -1801,7 +1804,7 @@ function fuelBody(d, reload, openRoute) {
     add(h('p', { class: 'muted small' }, 'Cartões genéricos ou administrativos sem viatura associada nesta data. A sugestão vem dos abastecimentos da Cartrack à mesma hora com litros parecidos; confirme ou escolha outra. A associação vale a partir da data indicada (ao trocar o cartão de carro, registe a nova associação com a data da troca).'),
       toLink.length ? table(['Cartão', { t: 'Abastec.', n: true }, 'Sugestão', 'Associar'], toLink.map((s) => {
         const mine = R.filter((r) => r.label === s.label && r.status === 'por_associar');
-        return h('tr', h('td', h('b', s.label), h('div', { class: 'muted small' }, `${num(mine.reduce((a, r) => a + r.litres, 0), 0)} L · ${eur(mine.reduce((a, r) => a + r.amount, 0), 0)}`)),
+        return h('tr', h('td', h('b', cardName(s.label)), h('div', { class: 'muted small' }, `${num(mine.reduce((a, r) => a + r.litres, 0), 0)} L · ${eur(mine.reduce((a, r) => a + r.amount, 0), 0)}`)),
           td(String(s.of), true),
           h('td', s.plate ? [h('b', s.plate), ' ', h('span', { class: 'muted small' }, `${s.model} · ${s.hits} de ${s.of} abastecimentos coincidem`)] : h('span', { class: 'muted small' }, 'sem coincidências na Cartrack (carro de funcionário ou alugado?)')),
           h('td', s.plate ? h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.target.disabled = true; try { await api('POST', '/api/frota/combustivel/cartao', { label: s.label, type: 'frota', plate: s.plate, since: s.since }); reload(); } catch (err) { e.target.disabled = false; e.target.textContent = err.message; } } }, `Associar a ${s.plate} desde ${dateLabel(s.since)}`) : null,
@@ -1815,7 +1818,7 @@ function fuelBody(d, reload, openRoute) {
           c.kind === 'matricula' ? h('span', { class: 'small muted' }, 'Cartão com a matrícula do carro: associação automática.') : [linkForm(c.label),
             c.links.length ? h('ul', { class: 'small fuhist' }, c.links.slice().reverse().map((l) => h('li', `desde ${dateLabel(l.since)}: ${d.linkTypes[l.type]}${l.plate ? ` ${l.plate}` : ''} `, h('span', { class: 'muted' }, `(${l.by})`), ' ',
               h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${c.label} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null]));
-        return [h('tr', h('td', h('b', c.label)), td(FU_KIND[c.kind]),
+        return [h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
           h('td', c.kind === 'matricula' ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || d.linkTypes[c.current.type]), ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
           td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true), h('td', { class: 'n' }, c.alerts ? chip('bad', String(c.alerts)) : '0'),
           h('td', c.kind === 'matricula' ? null : h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar'))), more];
@@ -1825,9 +1828,18 @@ function fuelBody(d, reload, openRoute) {
     const rows = R.filter((r) => r.kind === 'administrativo');
     const byMonth = new Map();
     for (const r of rows) { const k = `${r.label}|${r.at.slice(0, 7)}`; const e = byMonth.get(k) ?? { label: r.label, month: r.at.slice(0, 7), n: 0, l: 0, eur: 0 }; e.n++; e.l += r.litres; e.eur += r.amount; byMonth.set(k, e); }
-    add(h('p', { class: 'muted small' }, 'Cartões administrativos (515798002A, 002B…). Se tiverem carro fixo associado (separador Cartões), entram também nos alertas.'),
+    const letterRow = (c) => {
+      const inp = h('input', { type: 'text', value: c.alias ?? '', maxlength: 12, placeholder: 'A, B, C…', 'aria-label': `Letra do cartão ${c.label}`, style: 'width:80px;text-transform:uppercase' });
+      const out = h('span', { class: 'small', 'aria-live': 'polite' });
+      const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api('POST', '/api/frota/combustivel/cartao/nome', { label: c.label, alias: inp.value }); reload(); } catch (e) { out.textContent = e.message; out.className = 'small bad-t'; } } }, 'Guardar');
+      const m = /^(\d{6,})-(\d{4})$/.exec(c.label);
+      return h('tr', h('td', h('b', cardName(c.label))), td(m ? `…${m[2]}` : c.label), h('td', h('span', { class: 'fuform' }, inp, save, out)),
+        td(c.current ? `${d.linkTypes[c.current.type]}${c.current.plate ? ` ${c.current.plate}` : ''}` : '—'), td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true));
+    };
+    add(h('p', { class: 'muted small' }, 'Cartões administrativos (515798002A, 002B…). O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos do número. Indique a letra de cada um (uma vez). Se tiverem carro fixo, associe-o em «Cartões» e entram também nos alertas.'),
+      admin.length ? table(['Cartão', 'Fim do n.º', 'Letra', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], admin.map(letterRow)) : null,
       admin.length ? null : h('p', { class: 'muted' }, 'Ainda não apareceram cartões administrativos nos extratos importados.'),
-      byMonth.size ? table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((a, b) => a.label.localeCompare(b.label) || b.month.localeCompare(a.month)).map((e) => h('tr', h('td', h('b', e.label)), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : null,
+      byMonth.size ? table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((a, b) => a.label.localeCompare(b.label) || b.month.localeCompare(a.month)).map((e) => h('tr', h('td', h('b', cardName(e.label))), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : null,
       rows.length ? h('details', { class: 'panel fold' }, h('summary', `Transações (${rows.length})`), fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn)) : null);
   }
   if (mem.fuTab === 'semcartrack') {

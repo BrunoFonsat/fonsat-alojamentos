@@ -29,7 +29,7 @@ async function cepsaFile(rows) {
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('data');
   ws.addRow(['Relatório fictício']); ws.addRow([]);
   ws.addRow(['Cartão', 'Descrição', 'Matricula', 'Nivel', 'Lugar', 'Local', 'Fatura', 'Data e hora', 'Quilômetros', 'Nº Operação', 'Conceito', 'Litros / Unidades', 'Montante Operação', '% IMPOSTO', 'Moeda']);
-  for (const r of rows) ws.addRow(['7000000000001234', 'Nome Fictício', r.label, 'Empresa Fictícia', r.place ?? 'E.S. FICTÍCIA', 'ESPAÑA', 'F1', r.at, '0000000', r.op, r.product ?? 'DIESEL STAR', r.litres, r.litres * 1.6, '21', 'EUR']);
+  for (const r of rows) ws.addRow([r.card ?? '7000000000001234', 'Nome Fictício', r.label, 'Empresa Fictícia', r.place ?? 'E.S. FICTÍCIA', 'ESPAÑA', 'F1', r.at, '0000000', r.op, r.product ?? 'DIESEL STAR', r.litres, r.litres * 1.6, '21', 'EUR']);
   return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
 }
 
@@ -137,4 +137,39 @@ test('combustível: importar (sem duplicar), conciliar com a Cartrack, alertas, 
     server.close(); ct.close(); resetFleetCache();
     for (const k of ['CARTRACK_URL', 'CARTRACK_USER', 'CARTRACK_KEY']) delete process.env[k];
   }
+});
+
+test('combustível: cartões administrativos «515798002-» (sem letra no extrato) separados pelos 4 últimos dígitos; letra definida à mão; migração dos já importados', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aloj-fa-')), file0 = path.join(dir, 't.sqlite');
+  let db = await openDb(file0);
+  // importação antiga: os 5 cartões ficavam num só rótulo «515798002»
+  await db.run("INSERT INTO fuel_tx(op, label, last4, at, place, country, product, litres, amount, km, imported_at) VALUES ('V1','515798002','9999','2026-10-02T10:00:00.000Z','P','ESPAÑA','DIESEL STAR',30,45,NULL,'2026-11-01T00:00:00.000Z')");
+  await db.run("INSERT INTO fuel_cards(label, kind) VALUES ('515798002','matricula')");
+  db = await openDb(file0); // ao reabrir migra
+  assert.equal((await db.get("SELECT label FROM fuel_tx WHERE op='V1'")).label, '515798002-9999');
+  assert.deepEqual(await db.all('SELECT label, kind FROM fuel_cards'), [{ label: '515798002-9999', kind: 'administrativo' }]);
+  assert.equal(cardKind('515798002-0433'), 'administrativo'); assert.equal(cardKind('515798002A'), 'administrativo'); assert.equal(cardKind('4192-HHB'), 'matricula');
+
+  await upsertUser(db, { email: 'g@t.pt', name: 'Gestor', password: PW, role: 'gestor' });
+  const server = http.createServer(createApp(db)); await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const l = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'g@t.pt', password: PW }) });
+    const cookie = l.headers.get('set-cookie').split(';')[0], csrf = (await l.json()).csrf;
+    const g = async (method, p, body) => { const r = await fetch(base + p, { method, headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json() }; };
+    const file = await cepsaFile([
+      { op: 'A1', label: '515798002-', card: '7000000000400433', at: '05/10/2026 10:00:00', litres: 40 },
+      { op: 'A2', label: '515798002-', card: '7000000000402827', at: '06/10/2026 10:00:00', litres: 35 },
+      { op: 'A3', label: '515798002-', card: '7000000000400433', at: '07/10/2026 10:00:00', litres: 20 },
+    ]);
+    assert.equal((await g('POST', '/api/frota/combustivel/importar', { file })).json.added, 3);
+    const r = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
+    const admin = r.json.cards.filter((c) => c.kind === 'administrativo').map((c) => [c.label, c.n]).sort();
+    assert.deepEqual(admin, [['515798002-0433', 2], ['515798002-2827', 1], ['515798002-9999', 1]]);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: '515798002-0433', alias: 'a' })).status, 200);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: '515798002-2827', alias: 'A' })).status, 409); // letra repetida
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: 'NAOEXISTE', alias: 'B' })).status, 404);
+    const r2 = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
+    assert.equal(r2.json.cards.find((c) => c.label === '515798002-0433').alias, 'A');
+  } finally { server.close(); }
 });
