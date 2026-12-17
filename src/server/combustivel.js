@@ -1,0 +1,220 @@
+// Combustível (separador do Rastreio de viaturas): importar o extrato Cepsa/Moeve (.xlsx) e conciliar com os abastecimentos
+// detetados pela centralina Cartrack.
+// Cartões: «com matrícula» (carros próprios: o rótulo é a matrícula), «genéricos» (FONSECA01, 02…: passam de carro em carro,
+// associação com histórico por data) e «administrativos» (515798002A, 002B…: secção própria; podem ter carro fixo).
+// RGPD/segurança: do cartão guarda-se só o rótulo e os 4 últimos dígitos; a coluna «Descrição» não se guarda.
+import ExcelJS from 'exceljs';
+import { createHash } from 'node:crypto';
+import { fleetStatus } from './cartrack.js';
+import { ensureFillsFor, plateKey } from './frota.js';
+
+const fail = (status, msg) => Object.assign(new Error(msg), { status });
+const DAY = 864e5;
+export const MATCH_H = 3;        // abastecimento da centralina até 3 h antes/depois da transação
+export const OVER_PCT = 15;      // «litros a mais»: extrato acima do detetado em mais de 15% …
+export const OVER_MIN_L = 3;     // … e de 3 L
+export const SMALL_L = 8;        // abaixo disto a centralina pode não detetar: não é alerta
+const GROUP_MIN = 30;            // várias linhas do mesmo cartão em 30 min = um só abastecimento
+const SUGGEST_MIN = 90;          // sugestão de viatura: abastecimento da Cartrack até 90 min …
+const SUGGEST_PCT = 20;          // … com litros parecidos (±20%)
+
+export const cardKind = (label) => (/^FONSECA\d+$/.test(plateKey(label)) ? 'generico' : /^\d{6,}[A-Z]$/.test(plateKey(label)) ? 'administrativo' : 'matricula');
+/** Produto → tipo: gasóleo, gasolina ou AdBlue (este não conta para litros nem alertas). */
+export const fuelOf = (p) => { const s = String(p ?? '').toUpperCase(); return /ECOBLUE|ADBLUE/.test(s) ? 'adblue' : /DIESEL|GASOLEO|GASÓLEO|GASOIL/.test(s) ? 'gasoleo' : /GASOLINA|OPTIMA 9|SIN PLOMO|95|98/.test(s) ? 'gasolina' : 'outro'; };
+
+// ---------- hora local do posto → UTC ----------
+const TZ = { ESPANA: 'Europe/Madrid', 'ESPAÑA': 'Europe/Madrid', PORTUGAL: 'Europe/Lisbon' };
+function tzOffset(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(new Date(ms)).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - ms;
+}
+/** «31/10/2026 23:08:01» (hora do país do posto) → ISO UTC. */
+export function stationTime(txt, country) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(txt ?? '').trim());
+  if (!m) return null;
+  const tz = TZ[String(country ?? '').toUpperCase().trim()] ?? 'Europe/Madrid';
+  const guess = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] ?? 0));
+  let t = guess - tzOffset(guess, tz);
+  t = guess - tzOffset(t, tz); // segunda passagem acerta a mudança de hora
+  return new Date(t).toISOString();
+}
+
+// ---------- importar ----------
+const HEAD = { card: 'Cartão', label: 'Matricula', place: 'Lugar', country: 'Local', at: 'Data e hora', km: 'Quilômetros', op: 'Nº Operação', product: 'Conceito', litres: 'Litros / Unidades', amount: 'Montante Operação' };
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const cellText = (v) => (v == null ? '' : typeof v === 'object' ? (v.text ?? v.result ?? (v instanceof Date ? v.toISOString() : v.richText?.map((r) => r.text).join('') ?? '')) : String(v));
+/** Lê o .xlsx da Cepsa (procura a linha de cabeçalho nas primeiras 10). */
+export async function parseCepsa(buf) {
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(buf); } catch { throw fail(422, 'Não foi possível ler o ficheiro. Use o .xlsx exportado do portal Cepsa/Moeve («transacciones-cepsa-…»).'); }
+  const ws = wb.worksheets[0];
+  if (!ws) throw fail(422, 'O ficheiro não tem folhas.');
+  let hr = 0, col = {};
+  for (let r = 1; r <= Math.min(10, ws.rowCount) && !hr; r++) {
+    const vals = ws.getRow(r).values.slice(1).map((v) => norm(cellText(v)));
+    const idx = Object.fromEntries(Object.entries(HEAD).map(([k, h]) => [k, vals.indexOf(norm(h))]));
+    if (idx.label >= 0 && idx.at >= 0 && idx.litres >= 0) { hr = r; col = idx; }
+  }
+  if (!hr) throw fail(422, 'Não encontrei as colunas do extrato Cepsa (Matricula, Data e hora, Litros / Unidades). Confirme que é o ficheiro «transacciones-cepsa».');
+  const rows = [], bad = [];
+  for (let r = hr + 1; r <= ws.rowCount; r++) {
+    const v = ws.getRow(r).values.slice(1);
+    if (!v.some((x) => x != null && x !== '')) continue;
+    const get = (k) => (col[k] >= 0 ? v[col[k]] : null);
+    const atRaw = get('at') instanceof Date ? null : cellText(get('at'));
+    const at = get('at') instanceof Date ? get('at').toISOString() : stationTime(atRaw, cellText(get('country')));
+    const label = plateKey(cellText(get('label')));
+    const litres = Number(String(cellText(get('litres'))).replace(',', '.'));
+    if (!at || !label || !Number.isFinite(litres)) { bad.push(r); continue; }
+    const cardNo = cellText(get('card')).replace(/\s/g, '');
+    const km = Number(cellText(get('km')));
+    const op = cellText(get('op')).trim() || createHash('sha256').update([label, at, litres, cellText(get('product')), cellText(get('amount'))].join('|')).digest('hex').slice(0, 24);
+    rows.push({
+      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim(), country: cellText(get('country')).trim().replace(/^-$/, ''),
+      product: cellText(get('product')).trim(), litres: Math.round(litres * 100) / 100,
+      amount: Number.isFinite(Number(cellText(get('amount')))) ? Math.round(Number(cellText(get('amount'))) * 100) / 100 : null,
+      km: Number.isFinite(km) && km > 0 ? km : null,
+    });
+  }
+  return { rows, bad };
+}
+
+export async function importCepsa(db, user, body) {
+  const b64 = String(body?.file ?? '');
+  if (!b64) throw fail(422, 'Escolha o ficheiro do extrato (.xlsx).');
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.length > 3.5 * 1024 * 1024) throw fail(413, 'Ficheiro demasiado grande (máx. 3,5 MB).');
+  const { rows, bad } = await parseCepsa(buf);
+  if (!rows.length) throw fail(422, 'O ficheiro não tem transações.');
+  const before = Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n);
+  const now = new Date().toISOString(), file = String(body?.name ?? '').slice(0, 200);
+  const stmts = rows.map((x) => ({ sql: `INSERT OR IGNORE INTO fuel_tx(op, label, last4, at, place, country, product, litres, amount, km, file, imported_at, imported_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, args: [x.op, x.label, x.last4, x.at, x.place, x.country, x.product, x.litres, x.amount, x.km, file, now, user.name ?? user.email] }));
+  for (const label of new Set(rows.map((x) => x.label))) stmts.push({ sql: 'INSERT OR IGNORE INTO fuel_cards(label, kind) VALUES (?,?)', args: [label, cardKind(label)] });
+  for (let i = 0; i < stmts.length; i += 400) await (db.client?.batch ? db.client.batch(stmts.slice(i, i + 400), 'write') : Promise.all(stmts.slice(i, i + 400).map((s) => db.run(s.sql, s.args))));
+  const added = Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) - before;
+  const dates = rows.map((x) => x.at).sort();
+  return { read: rows.length, added, repeated: rows.length - added, badRows: bad.length, from: dates[0], to: dates.at(-1) };
+}
+
+// ---------- associação cartão → viatura (com histórico) ----------
+export const LINK_TYPES = { frota: 'Viatura da frota', funcionario: 'Carro de funcionário', alugado: 'Alugado (sem Cartrack)', nenhum: 'Sem carro' };
+export async function linkCard(db, user, body) {
+  const label = plateKey(body?.label);
+  const type = String(body?.type ?? '');
+  const since = String(body?.since ?? '');
+  const plate = String(body?.plate ?? '').trim().toUpperCase();
+  if (!label || !(await db.get('SELECT 1 FROM fuel_cards WHERE label=?', [label]))) throw fail(404, 'Cartão desconhecido.');
+  if (!LINK_TYPES[type]) throw fail(422, 'Escolha o tipo de associação.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw fail(422, 'Indique a data desde quando.');
+  if ((type === 'frota' || type === 'funcionario' || type === 'alugado') && !plate) throw fail(422, 'Indique a matrícula.');
+  if (plate.length > 20) throw fail(422, 'Matrícula inválida.');
+  await db.run('DELETE FROM fuel_card_links WHERE label=? AND since=?', [label, since]); // mesma data: substitui
+  await db.run('INSERT INTO fuel_card_links(label, since, type, plate, by_user, at) VALUES (?,?,?,?,?,?)', [label, since, type, plate, user.name ?? user.email, new Date().toISOString()]);
+  return { ok: true };
+}
+export async function unlinkCard(db, body) {
+  const id = Number(body?.id);
+  if (!Number.isInteger(id)) throw fail(422, 'Associação inválida.');
+  await db.run('DELETE FROM fuel_card_links WHERE id=?', [id]);
+  return { ok: true };
+}
+
+// ---------- conciliação ----------
+export async function fuelReport(db, q) {
+  const to = q.to ? new Date(q.to) : new Date(), from = q.from ? new Date(q.from) : new Date(+to - 31 * DAY);
+  if (Number.isNaN(+from) || Number.isNaN(+to) || from >= to) throw fail(422, 'Período inválido.');
+  if (+to - +from > 92 * DAY + 36e5) throw fail(422, 'Período demasiado longo (máximo 92 dias).');
+  const fromI = from.toISOString(), toI = to.toISOString();
+  let fleet = [];
+  try { fleet = (await fleetStatus()).vehicles; } catch { /* sem Cartrack: concilia o que puder */ }
+  const fleetBy = new Map(fleet.map((v) => [plateKey(v.plate), v]));
+  const fillState = fleet.length ? await ensureFillsFor(db, new Date(+from - DAY), new Date(Math.min(Date.now(), +to + DAY))) : { pending: 0 };
+  const tx = await db.all('SELECT * FROM fuel_tx WHERE at >= ? AND at < ? ORDER BY at', [fromI, toI]);
+  const cards = await db.all('SELECT * FROM fuel_cards ORDER BY label');
+  const links = await db.all('SELECT * FROM fuel_card_links ORDER BY label, since');
+  const fills = await db.all('SELECT plate, at, litres FROM fleet_fills WHERE at >= ? AND at < ? ORDER BY at', [new Date(+from - DAY).toISOString(), new Date(+to + DAY).toISOString()]);
+  const fillsBy = new Map();
+  for (const f of fills) { const k = plateKey(f.plate); if (!fillsBy.has(k)) fillsBy.set(k, []); fillsBy.get(k).push({ ...f, t: +new Date(f.at), used: false }); }
+  const linksBy = new Map();
+  for (const l of links) { if (!linksBy.has(l.label)) linksBy.set(l.label, []); linksBy.get(l.label).push(l); }
+  const linkAt = (label, iso) => { const day = iso.slice(0, 10); let cur = null; for (const l of linksBy.get(label) ?? []) if (l.since <= day) cur = l; return cur; };
+  const kindOf = new Map(cards.map((c) => [c.label, c.kind]));
+
+  // combustível habitual de cada viatura (todas as transações já importadas, não só o período)
+  const habit = new Map();
+  const allTx = await db.all('SELECT label, at, product, litres FROM fuel_tx');
+  const vehicleOf = (x) => { const k = kindOf.get(x.label) ?? cardKind(x.label); if (k === 'matricula') return x.label; const l = linkAt(x.label, x.at); return l && l.plate ? plateKey(l.plate) : null; };
+  for (const x of allTx) { const p = vehicleOf(x), f = fuelOf(x.product); if (!p || (f !== 'gasoleo' && f !== 'gasolina')) continue; const h = habit.get(p) ?? { gasoleo: 0, gasolina: 0, n: 0 }; h[f] += x.litres; h.n++; habit.set(p, h); }
+  const habitual = (p) => { const h = habit.get(p); if (!h || h.n < 3) return null; const tot = h.gasoleo + h.gasolina; return h.gasoleo / tot >= 0.8 ? 'gasoleo' : h.gasolina / tot >= 0.8 ? 'gasolina' : null; };
+
+  // várias linhas do mesmo cartão em 30 min = um abastecimento
+  const groups = [];
+  for (const x of tx) {
+    const g = groups.findLast((y) => y.label === x.label && +new Date(x.at) - +new Date(y.lastAt) <= GROUP_MIN * 60e3);
+    if (g) { g.rows.push(x); g.lastAt = x.at; } else groups.push({ label: x.label, at: x.at, lastAt: x.at, rows: [x] });
+  }
+  const out = [];
+  for (const g of groups) {
+    const kind = kindOf.get(g.label) ?? cardKind(g.label);
+    const fuelRows = g.rows.filter((x) => fuelOf(x.product) !== 'adblue');
+    const litres = Math.round(fuelRows.reduce((s, x) => s + x.litres, 0) * 100) / 100;
+    const amount = Math.round(g.rows.reduce((s, x) => s + (x.amount ?? 0), 0) * 100) / 100;
+    const types = [...new Set(fuelRows.map((x) => fuelOf(x.product)))];
+    const link = kind === 'matricula' ? null : linkAt(g.label, g.at);
+    const plate = kind === 'matricula' ? g.label : link?.plate ? plateKey(link.plate) : null;
+    const v = plate ? fleetBy.get(plate) : null;
+    const row = { label: g.label, kind, at: g.at, place: g.rows[0].place, country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
+      adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
+      km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
+      linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
+      model: v?.model ?? '', detected: null, detectedAt: null, status: 'ok', reasons: [] };
+    if (!litres) { row.status = 'adblue'; out.push(row); continue; }
+    if (!plate) { row.status = kind === 'matricula' ? 'sem_cartrack' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
+    if (!v) { row.status = 'sem_cartrack'; out.push(row); continue; }
+    // abastecimento da centralina mais próximo (±3 h), cada um usado uma vez
+    const t = +new Date(g.at), c = (fillsBy.get(plate) ?? []).filter((f) => !f.used && Math.abs(f.t - t) <= MATCH_H * 36e5).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+    if (c) { c.used = true; row.detected = c.litres; row.detectedAt = c.at; }
+    if (!c) { if (litres >= SMALL_L) { row.status = 'alerta'; row.reasons.push('sem_abastecimento'); } else row.status = 'pequeno'; }
+    else if (litres > c.litres * (1 + OVER_PCT / 100) && litres - c.litres > OVER_MIN_L) { row.status = 'alerta'; row.reasons.push('litros_a_mais'); }
+    if (v.tank && litres > v.tank * 1.05) { row.status = 'alerta'; if (!row.reasons.includes('acima_deposito')) row.reasons.push('acima_deposito'); row.tank = v.tank; }
+    const hab = habitual(plate);
+    if (hab && types.some((x) => (x === 'gasoleo' || x === 'gasolina') && x !== hab) && fuelRows.filter((x) => fuelOf(x.product) !== hab).reduce((s, x) => s + x.litres, 0) >= 2) {
+      row.status = 'alerta'; row.reasons.push('combustivel_errado'); row.habitual = hab;
+    }
+    out.push(row);
+  }
+
+  // sugestões para cartões por associar: abastecimento da Cartrack (qualquer viatura) à mesma hora com litros parecidos
+  const allFills = fills.map((f) => ({ ...f, t: +new Date(f.at), k: plateKey(f.plate) }));
+  const votes = new Map();
+  for (const r of out.filter((x) => x.status === 'por_associar')) {
+    const t = +new Date(r.at);
+    const c = allFills.filter((f) => Math.abs(f.t - t) <= SUGGEST_MIN * 60e3 && Math.abs(f.litres - r.litres) <= Math.max(3, r.litres * SUGGEST_PCT / 100));
+    const s = votes.get(r.label) ?? { label: r.label, n: 0, by: new Map() };
+    s.n++;
+    for (const k of new Set(c.map((f) => f.k))) { const e = s.by.get(k) ?? { k, n: 0, first: r.at }; e.n++; if (r.at < e.first) e.first = r.at; s.by.set(k, e); }
+    votes.set(r.label, s);
+  }
+  const suggestions = [...votes.values()].map((s) => {
+    const best = [...s.by.values()].sort((a, b) => b.n - a.n)[0];
+    return best && best.n >= 2 && best.n / s.n >= 0.5 ? { label: s.label, plate: fleetBy.get(best.k)?.plate ?? best.k, model: fleetBy.get(best.k)?.model ?? '', hits: best.n, of: s.n, since: best.first.slice(0, 10) } : { label: s.label, plate: null, hits: 0, of: s.n };
+  });
+
+  const cardRows = cards.map((c) => {
+    const mine = out.filter((r) => r.label === c.label);
+    const hist = (linksBy.get(c.label) ?? []).map((l) => ({ id: l.id, since: l.since, type: l.type, plate: l.plate, by: l.by_user }));
+    return { label: c.label, kind: c.kind, links: hist, current: hist.at(-1) ?? null, n: mine.length, litres: Math.round(mine.reduce((s, r) => s + r.litres, 0) * 10) / 10, amount: Math.round(mine.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+      alerts: mine.filter((r) => r.status === 'alerta').length };
+  });
+  const sum = (f) => Math.round(out.filter(f).reduce((s, r) => s + r.litres, 0) * 10) / 10;
+  return {
+    from: fromI, to: toI, params: { matchH: MATCH_H, overPct: OVER_PCT, overMinL: OVER_MIN_L, smallL: SMALL_L },
+    totals: { tx: tx.length, groups: out.length, litres: sum(() => true), amount: Math.round(out.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+      ok: out.filter((r) => r.status === 'ok').length, alerts: out.filter((r) => r.status === 'alerta').length, toLink: new Set(out.filter((r) => r.status === 'por_associar').map((r) => r.label)).size,
+      checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
+    rows: out, cards: cardRows, suggestions, fills: fillState, linkTypes: LINK_TYPES,
+    fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
+  };
+}

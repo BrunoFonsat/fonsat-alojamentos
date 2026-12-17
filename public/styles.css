@@ -404,3 +404,11 @@ tr.fvmore td{background:var(--panel-2)}
 tr.fvmore .btn{margin:2px 4px 2px 0}
 .fvgroups details{margin:8px 0}
 .fvgroups summary{cursor:pointer}
+.fuform{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.fuform select,.fuform input{width:auto}
+.fuother{display:inline-block;margin-left:8px}
+.fuother summary{cursor:pointer;color:var(--acc)}
+.fuhist{margin:8px 0 0;padding-left:18px}
+.kmrule{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+.kmrule input[type=number]{width:auto}
+.kmset h3{margin:14px 0 4px}

@@ -6,7 +6,8 @@ import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASS
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus } from './cartrack.js';
-import { fleetSummary, fleetRoute } from './frota.js';
+import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
+import { importCepsa, fuelReport, linkCard, unlinkCard } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -1250,6 +1251,29 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       try { return send(res, 200, await fleetStatus()); } catch (e) { throw new HttpError(e.status || 502, e.message); }
     }
     // rastreio de viaturas (página própria): master e gestores; os outros perfis não veem a rota
+    // quilometragem (regras em «Configurações da frota» e alertas): master e gestores
+    if (p.startsWith('/api/frota/km')) {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      try {
+        if (m === 'GET' && p === '/api/frota/km') return send(res, 200, await kmReport(db, Object.fromEntries(u0.searchParams)));
+        if (m === 'GET' && p === '/api/frota/km/regras') return send(res, 200, { rules: await kmRules(db) });
+        if (m === 'POST' && p === '/api/frota/km/regras') return send(res, 200, await saveKmRule(db, u, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/km/regras/apagar') return send(res, 200, await deleteKmRule(db, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/km/tratar') return send(res, 200, await handleKmAlert(db, u, await readJson(req)));
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
+      throw new HttpError(404, 'Não encontrado.');
+    }
+    // combustível (extrato Cepsa × Cartrack): master e gestores
+    if (p.startsWith('/api/frota/combustivel')) {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      try {
+        if (m === 'GET' && p === '/api/frota/combustivel') return send(res, 200, await fuelReport(db, Object.fromEntries(u0.searchParams)));
+        if (m === 'POST' && p === '/api/frota/combustivel/importar') return send(res, 200, await importCepsa(db, u, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/combustivel/cartao') return send(res, 200, await linkCard(db, u, await readJson(req)));
+        if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await unlinkCard(db, await readJson(req)));
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
+      throw new HttpError(404, 'Não encontrado.');
+    }
     if (m === 'GET' && (p === '/api/frota/resumo' || p === '/api/frota/rota')) {
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
       const q = Object.fromEntries(u0.searchParams);

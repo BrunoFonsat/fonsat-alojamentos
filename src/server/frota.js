@@ -20,7 +20,7 @@ const pad = (n) => String(n).padStart(2, '0');
 /** Data → texto UTC no formato da Cartrack: «AAAA-MM-DD hh:mm:ss». */
 const ct = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 /** Hora da Cartrack («2026-12-16 17:56:35+00») → ISO. */
-export const iso = (t) => { if (!t) return null; const d = new Date(String(t).replace(' ', 'T').replace(/\+00(:?00)?$/, 'Z')); return Number.isNaN(+d) ? null : d.toISOString(); };
+export const iso = (t) => { if (!t) return null; const d = new Date(String(t).trim().replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00')); return Number.isNaN(+d) ? null : d.toISOString(); }; // «+00», «+01» ou «+00:00»
 const nz = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 export const plateKey = (t) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -143,6 +143,8 @@ async function ensureFills(db, from, to, force) {
   if (sync.queue.length) runFills(db); // em segundo plano
   return { pending: sync.queue.length, error: sync.error };
 }
+/** Para o separador Combustível: garante (em segundo plano) os abastecimentos da centralina de um período. */
+export const ensureFillsFor = (db, from, to) => ensureFills(db, from, to, false);
 /** Só para os testes: espera que a cópia dos abastecimentos acabe. */
 export const fillsIdle = async () => { while (sync.running || inflight.size) await new Promise((r) => setTimeout(r, 20)); };
 
@@ -260,4 +262,68 @@ export async function fleetRoute(db, q) {
   const points = step > 1 ? pts.filter((p, i) => i % step === 0 || p[4]) : pts;
   const list = (await db.all('SELECT * FROM fleet_trips WHERE start >= ? AND start < ? ORDER BY start', [fromI, toI])).filter((t) => plateKey(t.plate) === k).map(tripRow);
   return { plate, from: fromI, to: toI, trips: list.map(({ a, b, ...t }) => t), points };
+}
+
+// ---------- quilometragem: regras «X km em N dias» (janela móvel) e alertas tratados ----------
+// Alerta aberto = viatura com mais de X km nos últimos N dias. Ao marcar «tratado», a contagem dessa regra para essa viatura
+// recomeça na data do tratamento (só volta a alertar se voltar a passar o limite depois disso).
+export const KM_MAX_DAYS = 92;
+const kmFail = (s, m) => Object.assign(new Error(m), { status: s });
+export async function kmRules(db) { return db.all('SELECT * FROM fleet_km_rules ORDER BY days, km'); }
+export async function saveKmRule(db, user, b) {
+  const km = Math.round(Number(b?.km)), days = Math.round(Number(b?.days)), active = b?.active === false || b?.active === 0 ? 0 : 1;
+  if (!(km >= 100 && km <= 100000)) throw kmFail(422, 'Indique os km (entre 100 e 100 000).');
+  if (!(days >= 1 && days <= KM_MAX_DAYS)) throw kmFail(422, `Indique os dias (entre 1 e ${KM_MAX_DAYS}).`);
+  const who = user.name ?? user.email, now = new Date().toISOString();
+  if (b?.id) {
+    const r = await db.run('UPDATE fleet_km_rules SET km=?, days=?, active=?, by_user=?, at=? WHERE id=?', [km, days, active, who, now, Number(b.id)]);
+    if (!r.changes) throw kmFail(404, 'Regra não encontrada.');
+  } else await db.run('INSERT INTO fleet_km_rules(km, days, active, by_user, at) VALUES (?,?,?,?,?)', [km, days, active, who, now]);
+  return { ok: true };
+}
+export async function deleteKmRule(db, b) {
+  await db.run('DELETE FROM fleet_km_rules WHERE id=?', [Number(b?.id)]);
+  return { ok: true };
+}
+export async function handleKmAlert(db, user, b) {
+  const plate = String(b?.plate ?? '').trim(), rule = Number(b?.rule), note = String(b?.note ?? '').trim().slice(0, 500);
+  if (!plate || !(await db.get('SELECT 1 FROM fleet_km_rules WHERE id=?', [rule]))) throw kmFail(404, 'Alerta não encontrado.');
+  if (!note) throw kmFail(422, 'Escreva o que foi feito (ex.: «trocada para a obra de Gijón»).');
+  await db.run('INSERT INTO fleet_km_handled(plate, rule_id, km, note, by_user, at) VALUES (?,?,?,?,?,?)', [plate, rule, Number(b?.km) || null, note, user.name ?? user.email, new Date().toISOString()]);
+  return { ok: true };
+}
+export async function kmReport(db, q) {
+  const rules = await kmRules(db);
+  const active = rules.filter((r) => r.active);
+  const maxDays = Math.max(30, ...active.map((r) => r.days));
+  const now = Date.now();
+  const left = await ensureTrips(db, new Date(now - maxDays * DAY), new Date(now), q.refresh === '1');
+  let fleet = [];
+  try { fleet = (await fleetStatus()).vehicles; } catch { /* segue só com as viagens */ }
+  const info = new Map(fleet.map((v) => [plateKey(v.plate), v]));
+  const trips = await db.all('SELECT plate, start, km FROM fleet_trips WHERE start >= ?', [new Date(now - maxDays * DAY).toISOString()]);
+  const handled = await db.all('SELECT * FROM fleet_km_handled ORDER BY at DESC');
+  const lastHandled = new Map();
+  for (const x of handled) { const k = `${plateKey(x.plate)}|${x.rule_id}`; if (!lastHandled.has(k)) lastHandled.set(k, x); }
+  const plates = new Map();
+  for (const t of trips) { const k = plateKey(t.plate); if (!plates.has(k)) plates.set(k, { plate: t.plate, list: [] }); plates.get(k).list.push(t); }
+  for (const v of fleet) if (!plates.has(plateKey(v.plate))) plates.set(plateKey(v.plate), { plate: v.plate, list: [] });
+  const kmSince = (list, iso) => Math.round(list.reduce((s, t) => (t.start >= iso ? s + t.km : s), 0));
+  const alerts = [], vehicles = [];
+  for (const [k, p] of plates) {
+    const v = info.get(k);
+    const row = { plate: v?.plate ?? p.plate, model: v?.model ?? '', kind: v?.kind ?? 'car', km30: kmSince(p.list, new Date(now - 30 * DAY).toISOString()), windows: {} };
+    for (const r of active) {
+      const from = new Date(now - r.days * DAY).toISOString();
+      const h = lastHandled.get(`${k}|${r.id}`);
+      const start = h && h.at > from ? h.at : from;
+      const km = kmSince(p.list, start);
+      row.windows[r.id] = km;
+      if (km > r.km) alerts.push({ plate: row.plate, model: row.model, rule: r.id, limit: r.km, days: r.days, km, since: start, resetByHandling: start !== from, perDay: Math.round(km / Math.max(1, (now - +new Date(start)) / DAY)) });
+    }
+    vehicles.push(row);
+  }
+  alerts.sort((a, b) => b.km / b.limit - a.km / a.limit);
+  vehicles.sort((a, b) => b.km30 - a.km30);
+  return { rules, alerts, vehicles, handled: handled.slice(0, 200).map((x) => ({ plate: x.plate, rule: x.rule_id, km: x.km, note: x.note, by: x.by_user, at: x.at })), tripsPending: left };
 }

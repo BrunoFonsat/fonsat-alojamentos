@@ -65,7 +65,7 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.ok(ct.seen.some((x) => x.url === '/rest/vehicles/status'));
     const [a, b] = r.json.vehicles;
-    assert.deepEqual(a, { id: 101, plate: 'AA-00-AA', name: 'Carrinha 1', kind: 'van', model: 'Ford Tourneo Custom', type: 'Van', colour: 'Branco', lat: 43.36, lng: -5.85, at: '2026-12-14 10:00:00+00:00', speed: 54, ignition: true, idling: false, bearing: 90, addr: 'Rua Fictícia 1, Oviedo' });
+    assert.deepEqual(a, { id: 101, plate: 'AA-00-AA', name: 'Carrinha 1', kind: 'van', model: 'Ford Tourneo Custom', type: 'Van', colour: 'Branco', tank: null, lat: 43.36, lng: -5.85, at: '2026-12-14 10:00:00+00:00', speed: 54, ignition: true, idling: false, bearing: 90, addr: 'Rua Fictícia 1, Oviedo' });
     assert.equal(b.lat, null); assert.equal(b.kind, 'car'); assert.equal(b.model, 'Renault Clio');
     assert.ok(!JSON.stringify(r.json).includes('Fictício') && !JSON.stringify(r.json).includes('tag')); // RGPD: sem condutor
     // guarda 8 s: o segundo pedido logo a seguir não volta à Cartrack

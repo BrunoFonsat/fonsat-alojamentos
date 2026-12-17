@@ -54,7 +54,7 @@ async function fleetDetails(base, key) {
       if (!r.ok) break;
       const rows = (await r.json())?.data;
       if (!Array.isArray(rows)) break;
-      for (const v of rows) map.set(v.vehicle_id, { type: v.vehicle_type ?? '', make: v.manufacturer ?? '', model: v.model ?? '', colour: v.colour ?? '' });
+      for (const v of rows) map.set(v.vehicle_id, { type: v.vehicle_type ?? '', make: v.manufacturer ?? '', model: v.model ?? '', colour: v.colour ?? '', tank: num(v.fuel_capacity) });
       if (rows.length < 500) break;
     }
   } catch { /* sem ficha: segue só com o estado */ }
@@ -93,7 +93,7 @@ export async function fleetStatus() {
       id: v.vehicle_id ?? v.registration ?? null,
       plate: v.registration ?? '',
       name: v.vehicle_name ?? '',
-      kind: isVan ? 'van' : 'car', model, type: d.type ?? '', colour: d.colour ?? '',
+      kind: isVan ? 'van' : 'car', model, type: d.type ?? '', colour: d.colour ?? '', tank: d.tank ?? null,
       lat: num(loc.latitude), lng: num(loc.longitude),
       at: loc.updated ?? v.event_ts ?? null,
       speed: num(v.speed), ignition: bool(v.ignition), idling: bool(v.idling), bearing: num(v.bearing),

@@ -100,6 +100,19 @@ CREATE TABLE IF NOT EXISTS fleet_trips(id INTEGER PRIMARY KEY, day TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS fleet_trips_day ON fleet_trips(day);
 CREATE INDEX IF NOT EXISTS fleet_trips_start ON fleet_trips(start);
 -- pontos da rota por matrícula e dia (JSON: [lat, lng, km/h, hora, acima do limite 0/1, limite])
+-- extrato de combustível Cepsa/Moeve: do cartão só o rótulo (matrícula, FONSECA01…, 515798002A…) e os 4 últimos dígitos
+CREATE TABLE IF NOT EXISTS fuel_tx(id INTEGER PRIMARY KEY, op TEXT NOT NULL UNIQUE, label TEXT NOT NULL, last4 TEXT NOT NULL DEFAULT '', at TEXT NOT NULL,
+  place TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', product TEXT NOT NULL DEFAULT '', litres REAL NOT NULL, amount REAL, km REAL,
+  file TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL, imported_by TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS fuel_tx_at ON fuel_tx(at);
+CREATE TABLE IF NOT EXISTS fuel_cards(label TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('matricula','generico','administrativo')));
+-- cartão → viatura a partir de uma data (ao trocar de carro acrescenta-se uma linha; o passado continua certo)
+CREATE TABLE IF NOT EXISTS fuel_card_links(id INTEGER PRIMARY KEY, label TEXT NOT NULL, since TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('frota','funcionario','alugado','nenhum')),
+  plate TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS fuel_card_links_label ON fuel_card_links(label, since);
+-- quilometragem: regras «mais de X km em N dias» (configuração da frota) e alertas tratados (com nota)
+CREATE TABLE IF NOT EXISTS fleet_km_rules(id INTEGER PRIMARY KEY, km REAL NOT NULL, days INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_km_handled(id INTEGER PRIMARY KEY, plate TEXT NOT NULL, rule_id INTEGER NOT NULL, km REAL, note TEXT NOT NULL, by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_points(plate TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(plate, day));
 `;
 
