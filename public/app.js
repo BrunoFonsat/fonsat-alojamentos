@@ -1801,7 +1801,7 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
       },
     };
     box.replaceChildren(
-      h('div', { class: 'kpis' }, ...counts.map((c) => { const el = kpi(c.label, String(c.n ?? '—'), c.sub, c.n ? 'bad' : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(c.sec); return el; })),
+      h('div', { class: 'kpis' }, ...counts.filter((c) => c.key !== 'sem_sinal').map((c) => { const el = kpi(c.label, String(c.n ?? '—'), c.sub, c.n ? 'bad' : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(c.sec); return el; })),
       ...counts.map((c) => sec(c, content[c.key](c))),
       counts.length ? null : h('p', { class: 'muted' }, 'Nenhum tipo de alerta ligado. Ligue-os em Configurações › Alertas.'),
       h('p', { class: 'small muted' }, h('a', { href: '#/rastreioviaturas/configuracoes' }, 'Configurar que alertas aparecem e os seus limites →')));
