@@ -1257,7 +1257,7 @@ function viewMap() {
 
 // ---------- ficha da casa ----------
 // ---------- Rastreio de viaturas (#/rastreioviaturas): master e gestores ----------
-// Separadores: Viaturas (consumo L/100 km), Motoristas (condução e km), Sem cartão (viagens sem motorista identificado) e Paradas (+48 h).
+// Separadores: Viaturas (consumo L/100 km), Motoristas (condução e km), Viagens sem motorista (o motorista não passou o identificador) e Paradas (+48 h).
 // O servidor guarda tudo por dia: dias anteriores nunca se pedem de novo à Cartrack; o dia de hoje no máximo a cada 15 min.
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
@@ -1281,7 +1281,7 @@ const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 
 // Página própria com lateral própria (#/rastreioviaturas/<secção>); «← Alojamentos» no topo volta à app.
 const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Motoristas', 'users'],
-  ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Sem cartão', 'card'],
+  ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Viagens sem motorista', 'card'],
   ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock']];
 const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
 /** Chave de cache do período: em «últimos N dias» o fim é «agora» (muda a cada desenho), por isso conta só o início. */
@@ -1314,13 +1314,13 @@ function fvAlertCounts(d, k, f) {
   const add = (key, sec, label, list, sub) => { if (on(key)) out.push({ key, sec, label, n: list == null ? null : Array.isArray(list) ? list.length : list, list: Array.isArray(list) ? list : null, sub }); };
   const fx = f && f.totals.tx ? f : null; // período sem transações do extrato: não há nada para conferir
   add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) : null,
-    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões por associar` : 'sem extrato importado');
+    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões de combustível por associar` : 'sem extrato importado');
   add('quilometragem', 'quilometragem', 'Quilometragem', k && !k.tripsPending ? k.alerts : null, k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas');
   add('parada', 'paradas', `Paradas há +${d.stopH} h`, V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH), 'viaturas sem andar');
   add('sem_sinal', 'paradas', `Sem sinal há +${d.silentLimitH ?? d.stopH} h`, V.filter((v) => v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH)), 'centralina sem comunicar');
   add('velocidade', 'viaturas', `Pico ≥ ${P('velocidade').kmh ?? 140} km/h`, V.filter((v) => v.max >= (P('velocidade').kmh ?? 140)).sort((a, b) => b.max - a.max), 'viaturas neste período');
   add('acima_limite', 'viaturas', `Acima do limite > ${P('acima_limite').pct ?? 15}%`, V.filter((v) => v.overPct > (P('acima_limite').pct ?? 15) && v.km >= (P('acima_limite').minKm ?? 50)).sort((a, b) => b.overPct - a.overPct), 'do tempo de condução');
-  add('sem_cartao', 'semcartao', `Sem cartão > ${P('sem_cartao').n ?? 10} viagens`, V.filter((v) => v.noCard > (P('sem_cartao').n ?? 10)).sort((a, b) => b.noCard - a.noCard), 'viaturas neste período');
+  add('sem_cartao', 'semcartao', `Sem motorista > ${P('sem_cartao').n ?? 10} viagens`, V.filter((v) => v.noCard > (P('sem_cartao').n ?? 10)).sort((a, b) => b.noCard - a.noCard), 'viaturas neste período');
   add('fora_horas', 'viaturas', 'Fora de horas', V.filter((v) => v.night > 0).sort((a, b) => b.night - a.night), `${P('fora_horas').from ?? '22:00'}–${P('fora_horas').to ?? '06:00'}${P('fora_horas').weekend ? ' e fins de semana' : ''}`);
   return out;
 }
@@ -1450,7 +1450,7 @@ function fleetBody(d, from, to, sec) {
       h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
         h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), th('plate', 'Viatura', false, 'fvSort'), th('km', 'Km', true, 'fvSort'), th('trips', 'Viagens', true, 'fvSort'),
           th('litres', 'Litros', true, 'fvSort'), th('l100', 'L/100 km', true, 'fvSort'), th('avg', 'Vel. média', true, 'fvSort'), th('max', 'Pico', true, 'fvSort'),
-          th('overPct', 'Acima do limite', true, 'fvSort'), th('noCard', 'Sem cartão', true, 'fvSort'))),
+          th('overPct', 'Acima do limite', true, 'fvSort'), th('noCard', 'Sem motorista', true, 'fvSort'))),
         h('tbody', rows.map((v, i) => h('tr', { class: 'link', onclick: () => openRoute(v) },
           td(String(i + 1), true),
           h('td', h('b', v.plate), ' ', v.kind === 'van' ? chip('s', 'carrinha') : null, h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · ') || '—')),
@@ -1493,7 +1493,7 @@ function fleetBody(d, from, to, sec) {
     const list = [...groups.entries()].map(([p, trips]) => ({ p, trips, km: trips.reduce((s, t) => s + t.km, 0) }))
       .filter((g) => g.km >= minKm && (!q || plain(`${g.p} ${veh(g.p).model}`).includes(q))).sort((a, b) => b.trips.length - a.trips.length || b.km - a.km);
     add(filters('Filtrar por matrícula ou modelo'),
-      h('p', { class: 'muted small' }, 'Viagens feitas sem passar o cartão de condutor: não se sabe quem conduzia (problema em caso de multa). Abra a viatura para ver cada viagem e a rota.'),
+      h('p', { class: 'muted small' }, 'Viagens em que o motorista não passou o identificador da Cartrack (o cartão de motorista, que não é o cartão de combustível): não se sabe quem conduzia (problema em caso de multa). Abra a viatura para ver cada viagem e a rota.'),
       NC.trips.length < NC.total ? alert('warn', `Mostram-se as ${NC.trips.length} viagens mais recentes de ${NC.total}. Escolha um período mais curto para ver todas.`) : null,
       list.length ? h('div', { class: 'fvgroups' }, list.map((g, gi) => h('details', { class: 'panel fold', open: list.length === 1 || (gi === 0 && !!q) },
         h('summary', h('span', h('b', g.p), ' ', h('span', { class: 'muted small' }, veh(g.p).model || ''), ' ', chip('bad', `${g.trips.length} viage${g.trips.length === 1 ? 'm' : 'ns'}`), ' ', h('span', { class: 'muted small' }, `${num(g.km, 0)} km`))),
@@ -1534,7 +1534,7 @@ function fleetBody(d, from, to, sec) {
     ['viaturas', String(V.length), `viaturas · ${num(km, 0)} km`],
     ['viaturas', kmL ? num((lL / kmL) * 100, 1) : '—', 'L/100 km médio'],
     ['motoristas', String(D2.length), 'motoristas'],
-    ['semcartao', String(NC.total), `sem cartão (${ncPct}%)`, NC.total ? 'bad' : ''],
+    ['semcartao', String(NC.total), `sem motorista (${ncPct}%)`, NC.total ? 'bad' : ''],
     ['paradas', String(stopped.length), `paradas +${d.stopH} h${silent ? ` · ${silent} sem sinal` : ''}`, stopped.length ? 'bad' : ''],
   ]) : null;
   return h('div', strip, fillNote, h('section', { class: `fvsec${['painel', 'alertas', 'configuracoes'].includes(tab) ? ' bare' : ' panel'}` }, pane));
@@ -1554,7 +1554,7 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
       kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram · ${num(km, 0)} km`),
       kpiGo('viaturas', 'Consumo médio', kmL ? `${num((lL / kmL) * 100, 1)}` : '—', `L/100 km · ${withL.length} viaturas com dados`),
       kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
-      kpiGo('semcartao', 'Viagens sem cartão', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : ''),
+      kpiGo('semcartao', 'Viagens sem motorista', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : ''),
       kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > (d.silentLimitH ?? d.stopH)).length} sem sinal`, stopped.length ? 'bad' : '')),
     h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
     h('div', { class: 'fvgrid2' },
@@ -1564,7 +1564,7 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
         [['Viatura', { t: 'Km', n: true }, { t: 'Viagens', n: true }], (v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(num(v.km, 0), true), td(String(v.trips), true))]),
       top('Condução: mais tempo acima do limite', 'motoristas', D2.filter((x) => x.overPct != null && x.km >= 50).sort((a, b) => b.overPct - a.overPct).slice(0, 5),
         [['Motorista', { t: 'Acima do limite', n: true }, { t: 'Pico', n: true }], (x) => h('tr', h('td', h('b', x.name)), td(`${fmt1(x.overPct)}%`, true), h('td', { class: `n${speedCls(x.max)}` }, x.max == null ? '—' : `${x.max} km/h`))]),
-      top('Mais viagens sem cartão', 'semcartao', V.filter((v) => v.noCard).sort((a, b) => b.noCard - a.noCard).slice(0, 5),
+      top('Mais viagens sem motorista', 'semcartao', V.filter((v) => v.noCard).sort((a, b) => b.noCard - a.noCard).slice(0, 5),
         [['Viatura', { t: 'Viagens', n: true }, { t: 'Km', n: true }], (v) => h('tr', { class: 'link', onclick: () => { mem.fvQ = v.plate; remember(); fvGo('semcartao'); } }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true))])));
   fvAlertSummary(d, stopped, from, to).then((s) => { if (alerts.isConnected) alerts.replaceChildren(...s.map(([sec, n, label, sub, cls]) => {
     const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el;
@@ -1607,7 +1607,7 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
       sem_sinal: (c) => vtable(['Sem sinal há', 'Onde estava'], c.list, (v) => [td(hoursLabel(v.silentH)), h('td', { class: 'small' }, v.addr || '—')]),
       velocidade: (c) => vtable([{ t: 'Pico', n: true }, { t: 'Acima do limite', n: true }], c.list, (v) => [h('td', { class: `n${speedCls(v.max)}` }, `${v.max} km/h`), td(v.overPct == null ? '—' : `${fmt1(v.overPct)}%`, true)]),
       acima_limite: (c) => vtable([{ t: 'Acima do limite', n: true }, { t: 'Km', n: true }, { t: 'Pico', n: true }], c.list, (v) => [td(`${fmt1(v.overPct)}%`, true), td(num(v.km, 0), true), h('td', { class: `n${speedCls(v.max)}` }, v.max == null ? '—' : `${v.max} km/h`)]),
-      sem_cartao: (c) => vtable([{ t: 'Viagens sem cartão', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true)]),
+      sem_cartao: (c) => vtable([{ t: 'Viagens sem motorista', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true)]),
       fora_horas: (c) => vtable([{ t: 'Viagens fora de horas', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.night), true), td(num(v.nightKm ?? 0, 0), true)]),
     };
     box.replaceChildren(
@@ -1742,7 +1742,7 @@ function fuelBody(d, reload, openRoute) {
   const admin = d.cards.filter((c) => c.kind === 'administrativo');
   const noCt = R.filter((r) => r.status === 'sem_cartrack');
   const sensors = d.sensors ?? [];
-  const tabs = [['alertas', `Alertas (${alerts.length + sensors.length})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
+  const tabs = [['alertas', `Alertas (${alerts.length + sensors.length})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões de combustível (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
   const pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
@@ -1883,7 +1883,7 @@ function fuelBody(d, reload, openRoute) {
       h('span', h('b', String(T.groups)), ' abastecimentos'), h('span', h('b', num(T.litres, 0)), ' L'), h('span', h('b', eur(T.amount, 0))),
       h('span', { title: `${T.ok} de ${T.checkable} verificáveis` }, h('b', pct == null ? '—' : `${pct}%`), ' conferem com a Cartrack'),
       h('a', { href: '#', class: T.alerts ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'alertas'; remember(); render(); } }, h('b', String(T.alerts)), ' alertas'),
-      h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões por associar'),
+      h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões de combustível por associar'),
       h('span', { class: 'fvgrow' }), fuelPane.importBtn ?? null),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
@@ -2114,13 +2114,13 @@ function fleetRoute(box, v, day, from, to) {
     const T = r.trips, km = T.reduce((s, t) => s + t.km, 0), mx = Math.max(0, ...T.map((t) => t.max ?? 0));
     const drv = T.reduce((s, t) => s + Math.max(0, t.secs - t.idle), 0) / 3600;
     const nc = T.filter((t) => !t.driver).length;
-    info.textContent = T.length ? `${T.length} viagens${nc ? ` (${nc} sem cartão)` : ''} · ${num(km, 0)} km · velocidade média ${drv > 0.05 ? Math.round(km / drv) : '—'} km/h · pico ${mx || '—'} km/h · ${over.length ? `${overShare}% do percurso acima do limite (a vermelho)` : 'sem excessos registados'}` : 'Sem viagens neste período.';
+    info.textContent = T.length ? `${T.length} viagens${nc ? ` (${nc} sem motorista identificado)` : ''} · ${num(km, 0)} km · velocidade média ${drv > 0.05 ? Math.round(km / drv) : '—'} km/h · pico ${mx || '—'} km/h · ${over.length ? `${overShare}% do percurso acima do limite (a vermelho)` : 'sem excessos registados'}` : 'Sem viagens neste período.';
     const dur = (s) => `${Math.floor(s / 3600) ? `${Math.floor(s / 3600)} h ` : ''}${Math.round((s % 3600) / 60)} min`;
     list.replaceChildren(T.length ? table(['Início', 'Fim', 'Duração', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'Motorista', 'De → Para'],
       T.map((t, i) => h('tr', { class: 'link', title: 'Mostrar esta viagem no mapa', onclick: () => { const pl = tripLines.get(i); if (pl) { m.fitBounds(pl.getBounds().pad(0.2)); tripLines.forEach((x) => x.setStyle({ color: x === pl ? '#f59e0b' : '#2563eb' })); pl.bringToFront(); } } },
         td(fleetWhen(new Date(t.start))), td(t.end ? new Date(t.end).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) : '—'), td(dur(t.secs)),
         td(num(t.km, 1), true), h('td', { class: `n${t.max >= 140 ? ' fvbad' : t.max >= 120 ? ' fvwarn' : ''}` }, t.max == null ? '—' : `${t.max} km/h`),
-        h('td', t.driver ? t.driver : chip('bad', 'sem cartão')),
+        h('td', t.driver ? t.driver : chip('bad', 'sem motorista')),
         h('td', { class: 'small' }, `${t.from || '—'} → ${t.to || '—'}`)))) : null);
   };
   box.replaceChildren(h('section', { class: 'panel fvsec fvroute' },
