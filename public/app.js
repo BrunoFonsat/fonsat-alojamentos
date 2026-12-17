@@ -1361,6 +1361,7 @@ function fleetSide(el, route, foot) {
 }
 // morada curta: sem país nem código postal («Calle X, 4, Langreo (Asturias)»)
 const shortAddr = (a) => (a ? String(a).replace(/,\s*(Spain|España|Portugal|France|Andorra)\s*$/i, '').replace(/\b\d{4,5}(-\d{3})?\s*/g, '').replace(/,\s*,/g, ',').replace(/^[,\s]+|[,\s]+$/g, '').trim() || '—' : '—');
+const WD_LONG = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']; // getDay(): 0 = domingo
 const WD_TXT = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 /** «Sex–Dom 00:00–03:00», «Todos os dias 22:00–06:00», «Sáb, Dom dia inteiro» (igual a windowText no servidor). */
 function winText(w) {
@@ -1787,7 +1788,7 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
         const rows = c.list.slice(0, 30).flatMap((v) => {
           const mine = trips.filter((t) => t.plate === v.plate);
           const more = h('tr', { class: 'fvmore fvoff', hidden: '' }, h('td', { colspan: 4 }, mine.length ? table(['Início', 'Fim', { t: 'Km', n: true }, 'Motorista', 'De → Para', ''], mine.map((t) => h('tr',
-            td(fleetWhen(new Date(t.start))), td(t.end ? hhmm(t.end) : '—'), td(num(t.km, 1), true), td(t.driver || 'sem cartão'),
+            h('td', h('b', WD_LONG[new Date(t.start).getDay()]), ' ', fleetWhen(new Date(t.start))), td(t.end ? hhmm(t.end) : '—'), td(num(t.km, 1), true), td(t.driver || 'sem cartão'),
             h('td', { class: 'small addr' }, `${shortAddr(t.from)} → ${shortAddr(t.to)}`),
             h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(v.plate, isoDay(new Date(t.start))) }, 'Rota'))))) : h('p', { class: 'muted small' }, 'Viagens não disponíveis (período com demasiadas viagens).')));
           const caret = h('span', { class: 'muted', 'aria-hidden': 'true' }, '▸');
