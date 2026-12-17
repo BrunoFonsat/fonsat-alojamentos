@@ -14,6 +14,7 @@ export const MATCH_H = 3;        // abastecimento da centralina até 3 h antes/d
 export const OVER_PCT = 15;      // «litros a mais»: extrato acima do detetado em mais de 15% …
 export const OVER_MIN_L = 3;     // … e de 3 L
 export const SMALL_L = 8;        // abaixo disto a centralina pode não detetar: não é alerta
+const SENSOR_MIN = 3, SENSOR_PCT = 30; // centralina suspeita: deteta < 30% dos abastecimentos pagos (mín. 3)
 const GROUP_MIN = 30;            // várias linhas do mesmo cartão em 30 min = um só abastecimento
 const SUGGEST_MIN = 90;          // sugestão de viatura: abastecimento da Cartrack até 90 min …
 const SUGGEST_PCT = 20;          // … com litros parecidos (±20%)
@@ -186,6 +187,25 @@ export async function fuelReport(db, q) {
     out.push(row);
   }
 
+  // centralina que quase não deteta abastecimentos (provável sensor): um só aviso por viatura em vez de um alerta por abastecimento.
+  // Critério: ≥ SENSOR_MIN abastecimentos do cartão (≥ SMALL_L) e a Cartrack detetou menos de SENSOR_PCT % desse número no período.
+  // Só se decide com os abastecimentos da Cartrack todos copiados (senão faltariam por estarem ainda a copiar).
+  const sensors = [];
+  if (!fillState.pending) {
+    const byPlate = new Map();
+    for (const r of out) if (r.plate && fleetBy.get(plateKey(r.plate)) && r.litres >= SMALL_L) { const k = plateKey(r.plate); if (!byPlate.has(k)) byPlate.set(k, []); byPlate.get(k).push(r); }
+    for (const [k, rs] of byPlate) {
+      const ct = (fillsBy.get(k) ?? []).filter((f) => f.at >= fromI && f.at < toI).length;
+      if (rs.length < SENSOR_MIN || ct >= rs.length * SENSOR_PCT / 100) continue;
+      const v = fleetBy.get(k);
+      sensors.push({ plate: v.plate, model: v.model ?? '', card: rs.length, cardL: Math.round(rs.reduce((x, r) => x + r.litres, 0)), detected: ct });
+      for (const r of rs) {
+        r.reasons = r.reasons.filter((x) => x !== 'sem_abastecimento');
+        if (r.status === 'alerta' && !r.reasons.length) r.status = 'sensor';
+      }
+    }
+  }
+
   // sugestões para cartões por associar: abastecimento da Cartrack (qualquer viatura) à mesma hora com litros parecidos
   const allFills = fills.map((f) => ({ ...f, t: +new Date(f.at), k: plateKey(f.plate) }));
   const votes = new Map();
@@ -214,7 +234,7 @@ export async function fuelReport(db, q) {
     totals: { tx: tx.length, groups: out.length, litres: sum(() => true), amount: Math.round(out.reduce((s, r) => s + r.amount, 0) * 100) / 100,
       ok: out.filter((r) => r.status === 'ok').length, alerts: out.filter((r) => r.status === 'alerta').length, toLink: new Set(out.filter((r) => r.status === 'por_associar').map((r) => r.label)).size,
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
-    rows: out, cards: cardRows, suggestions, fills: fillState, linkTypes: LINK_TYPES,
+    rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
   };
 }

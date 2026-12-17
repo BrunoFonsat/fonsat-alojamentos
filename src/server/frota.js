@@ -286,10 +286,13 @@ export async function deleteKmRule(db, b) {
   return { ok: true };
 }
 export async function handleKmAlert(db, user, b) {
-  const plate = String(b?.plate ?? '').trim(), rule = Number(b?.rule), note = String(b?.note ?? '').trim().slice(0, 500);
-  if (!plate || !(await db.get('SELECT 1 FROM fleet_km_rules WHERE id=?', [rule]))) throw kmFail(404, 'Alerta não encontrado.');
+  const plate = String(b?.plate ?? '').trim(), note = String(b?.note ?? '').trim().slice(0, 500);
+  const list = (Array.isArray(b?.rules) ? b.rules : [{ rule: b?.rule, km: b?.km }]).map((x) => ({ rule: Number(x?.rule), km: Number(x?.km) || null }));
+  if (!plate || !list.length || list.length > 20) throw kmFail(404, 'Alerta não encontrado.');
+  for (const x of list) if (!(await db.get('SELECT 1 FROM fleet_km_rules WHERE id=?', [x.rule]))) throw kmFail(404, 'Alerta não encontrado.');
   if (!note) throw kmFail(422, 'Escreva o que foi feito (ex.: «trocada para a obra de Gijón»).');
-  await db.run('INSERT INTO fleet_km_handled(plate, rule_id, km, note, by_user, at) VALUES (?,?,?,?,?,?)', [plate, rule, Number(b?.km) || null, note, user.name ?? user.email, new Date().toISOString()]);
+  const who = user.name ?? user.email, at = new Date().toISOString();
+  for (const x of list) await db.run('INSERT INTO fleet_km_handled(plate, rule_id, km, note, by_user, at) VALUES (?,?,?,?,?,?)', [plate, x.rule, x.km, note, who, at]);
   return { ok: true };
 }
 export async function kmReport(db, q) {
@@ -312,6 +315,7 @@ export async function kmReport(db, q) {
   const alerts = [], vehicles = [];
   for (const [k, p] of plates) {
     const v = info.get(k);
+    const hits = [];
     const row = { plate: v?.plate ?? p.plate, model: v?.model ?? '', kind: v?.kind ?? 'car', km30: kmSince(p.list, new Date(now - 30 * DAY).toISOString()), windows: {} };
     for (const r of active) {
       const from = new Date(now - r.days * DAY).toISOString();
@@ -319,8 +323,10 @@ export async function kmReport(db, q) {
       const start = h && h.at > from ? h.at : from;
       const km = kmSince(p.list, start);
       row.windows[r.id] = km;
-      if (km > r.km) alerts.push({ plate: row.plate, model: row.model, rule: r.id, limit: r.km, days: r.days, km, since: start, resetByHandling: start !== from, perDay: Math.round(km / Math.max(1, (now - +new Date(start)) / DAY)) });
+      if (km > r.km) hits.push({ plate: row.plate, model: row.model, rule: r.id, limit: r.km, days: r.days, km, since: start, resetByHandling: start !== from, perDay: Math.round(km / Math.max(1, (now - +new Date(start)) / DAY)) });
     }
+    // uma linha por viatura: a regra mais grave à frente, as outras ultrapassadas em «rules»
+    if (hits.length) { hits.sort((a, b) => b.km / b.limit - a.km / a.limit); alerts.push({ ...hits[0], rules: hits.map((x) => ({ rule: x.rule, limit: x.limit, days: x.days, km: x.km })) }); }
     vehicles.push(row);
   }
   alerts.sort((a, b) => b.km / b.limit - a.km / a.limit);

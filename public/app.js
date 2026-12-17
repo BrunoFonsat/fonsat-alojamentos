@@ -1303,6 +1303,7 @@ function viewFleetPage() {
     // primeira cópia do mês ainda a meio (o servidor copia aos bocados): continua sozinho
     if (d.tripsPending) { body.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Só acontece na primeira vez; continua sozinho…`)); fvCache = null; setTimeout(() => { if (page.isConnected) load(); }, 500); return; }
     body.replaceChildren(fleetBody(d, routeBox, from, to));
+    if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; kmTabCount(); } }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) { fvCache = null; load(); } }, 20000);
   };
@@ -1413,7 +1414,7 @@ function fleetBody(d, routeBox, from, to) {
   const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
     : d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
   const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
-  const tabLbl = { semcartao: NC.total ? `Sem cartão (${NC.total})` : 'Sem cartão', paradas: stopped.length ? `Paradas (${stopped.length})` : 'Paradas', motoristas: `Motoristas (${D2.length})` };
+  const tabLbl = { semcartao: NC.total ? `Sem cartão (${NC.total})` : 'Sem cartão', paradas: stopped.length ? `Paradas (${stopped.length})` : 'Paradas', motoristas: `Motoristas (${D2.length})`, km: kmTabLbl() };
   const kpiGo = (k, ...args) => { const el = kpi(...args); el.classList.add('link'); el.tabIndex = 0; el.title = 'Abrir'; el.onclick = () => go(k); el.onkeydown = (e) => { if (e.key === 'Enter') go(k); }; return el; };
   return h('div',
     h('div', { class: 'kpis' },
@@ -1434,7 +1435,7 @@ const FU_REASON = {
   acima_deposito: 'Mais litros do que cabem no depósito',
   combustivel_errado: 'Combustível diferente do habitual',
 };
-const FU_STATUS = { ok: ['', 'confere'], alerta: ['bad', 'alerta'], pequeno: ['', 'pequeno (< 8 L)'], sem_cartrack: ['s', 'sem Cartrack'], por_associar: ['warn', 'por associar'], sem_carro: ['s', 'sem carro'], adblue: ['s', 'AdBlue'] };
+const FU_STATUS = { ok: ['', 'confere'], alerta: ['bad', 'alerta'], pequeno: ['', 'pequeno (< 8 L)'], sem_cartrack: ['s', 'sem Cartrack'], por_associar: ['warn', 'por associar'], sem_carro: ['s', 'sem carro'], adblue: ['s', 'AdBlue'], sensor: ['warn', 'centralina não deteta'] };
 const FU_KIND = { matricula: 'Com matrícula', generico: 'Genérico', administrativo: 'Administrativo' };
 const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina' };
 let fuCache = null; // { key, data }
@@ -1476,7 +1477,8 @@ function fuelBody(d, reload, openRoute) {
   const toLink = d.suggestions.sort((a, b) => b.of - a.of);
   const admin = d.cards.filter((c) => c.kind === 'administrativo');
   const noCt = R.filter((r) => r.status === 'sem_cartrack');
-  const tabs = [['alertas', `Alertas (${alerts.length})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
+  const sensors = d.sensors ?? [];
+  const tabs = [['alertas', `Alertas (${alerts.length + sensors.length})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
   const pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
@@ -1503,6 +1505,10 @@ function fuelBody(d, reload, openRoute) {
   };
 
   if (mem.fuTab === 'alertas') {
+    if (sensors.length) add(h('div', { class: 'panel' }, h('h3', `Centralina não deteta abastecimentos (${sensors.length})`),
+      h('p', { class: 'muted small' }, 'Nestas viaturas a Cartrack detetou menos de 30% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).'),
+      table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: 'Detetados pela Cartrack', n: true }], sensors.map((s) => h('tr',
+        h('td', h('b', s.plate), s.model ? h('div', { class: 'muted small' }, s.model) : null), td(s.card, true), td(num(s.cardL, 0), true), h('td', { class: 'n' }, chip('warn', String(s.detected))))))));
     add(h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${d.params.matchH} h antes ou depois). «Litros a mais» = mais de ${d.params.overPct}% e mais de ${d.params.overMinL} L acima do detetado. Abaixo de ${d.params.smallL} L a centralina pode não detetar, por isso não é alerta.`),
       alerts.length ? table(['Data / hora', 'Cartão', 'Viatura', 'Posto', 'Produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], alerts.map((r) => h('tr',
         td(fleetWhen(new Date(r.at))), cardCell(r), vehCell(r), h('td', { class: 'small' }, r.place || '—'), h('td', { class: 'small' }, r.products.join(' + ')),
@@ -1573,6 +1579,9 @@ function fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn) {
 
 // ---------- Quilometragem (separador do Rastreio) e Configurações da frota (regras «X km em N dias») ----------
 let kmCache = null; // { at, data }
+/** Contador no separador «Quilometragem» (viaturas com alerta por tratar). */
+const kmTabLbl = () => (kmCache && !kmCache.data.tripsPending && kmCache.data.alerts.length ? `Quilometragem (${kmCache.data.alerts.length})` : 'Quilometragem');
+function kmTabCount() { const b = [...document.querySelectorAll('.fvtabs button')].find((x) => x.textContent.startsWith('Quilometragem')); if (b) b.textContent = kmTabLbl(); }
 const ruleLabel = (r) => `${num(r.km, 0)} km em ${r.days} dias`;
 
 /** Janela «Configurações da frota»: regras de alerta de quilometragem (master e gestores). */
@@ -1610,23 +1619,24 @@ function kmPane(pane, openRoute) {
     try { d = !force && kmCache && Date.now() - kmCache.at < 60e3 ? kmCache.data : await api('GET', '/api/frota/km'); kmCache = { at: Date.now(), data: d }; }
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
+    kmTabCount(d);
     if (d.tripsPending) { box.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Continua sozinho…`)); kmCache = null; setTimeout(() => box.isConnected && load(true), 500); return; }
     const rules = d.rules.filter((r) => r.active);
     const handle = (a, cell) => {
       const note = h('input', { type: 'text', placeholder: 'O que foi feito (ex.: trocada para a obra de Gijón)', 'aria-label': 'Nota', style: 'min-width:260px' });
       const out = h('span', { class: 'small' });
       cell.replaceChildren(h('span', { class: 'fuform' }, note, h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-        try { await api('POST', '/api/frota/km/tratar', { plate: a.plate, rule: a.rule, km: a.km, note: note.value }); load(true); } catch (e) { out.textContent = e.message; }
+        try { await api('POST', '/api/frota/km/tratar', { plate: a.plate, rules: a.rules, note: note.value }); load(true); } catch (e) { out.textContent = e.message; }
       } }, 'Marcar como tratado'), out));
       note.focus();
     };
     box.replaceChildren(
       h('div', { class: 'toolbar' }, h('button', { class: 'btn sm', type: 'button', onclick: () => fleetSettings(() => load(true)) }, icon('gear'), ' Configurações da frota'),
         h('span', { class: 'small muted' }, rules.length ? `Regras ativas: ${rules.map(ruleLabel).join(' · ')}` : 'Ainda não há regras: abra «Configurações da frota» para criar (ex.: 5 000 km em 30 dias).')),
-      h('h3', `Alertas por tratar (${d.alerts.length})`),
+      h('h3', `Viaturas acima do limite (${d.alerts.length})`),
       d.alerts.length ? table(['Viatura', 'Regra', { t: 'Km na janela', n: true }, { t: 'Km/dia', n: true }, 'Desde', 'Tratar'], d.alerts.map((a) => {
         const cell = h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => handle(a, cell) }, 'Tratar…'), ' ', h('button', { class: 'btn sm ghost', type: 'button', onclick: () => openRoute(a.plate) }, 'Rota'));
-        return h('tr', h('td', h('b', a.plate), h('div', { class: 'muted small' }, a.model || '—')), td(ruleLabel({ km: a.limit, days: a.days })),
+        return h('tr', h('td', h('b', a.plate), h('div', { class: 'muted small' }, a.model || '—')), h('td', ruleLabel({ km: a.limit, days: a.days }), a.rules.length > 1 ? h('div', { class: 'muted small' }, 'também: ' + a.rules.slice(1).map((x) => `${num(x.km, 0)} km / ${x.days} dias (limite ${num(x.limit, 0)})`).join(' · ')) : null),
           h('td', { class: 'n' }, chip('bad', `${num(a.km, 0)} km`), h('div', { class: 'muted small' }, `${Math.round((a.km / a.limit) * 100)}% do limite`)),
           td(num(a.perDay, 0), true), td(a.resetByHandling ? `${dateLabel(a.since.slice(0, 10))} (tratado)` : `últimos ${a.days} dias`), cell);
       })) : h('p', { class: 'muted' }, rules.length ? 'Nenhuma viatura acima dos limites.' : '—'),
