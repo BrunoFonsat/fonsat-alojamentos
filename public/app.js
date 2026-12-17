@@ -1305,17 +1305,34 @@ function fleetSide(el, route, foot) {
     foot);
   fvBadges();
 }
+/** Alertas ligados no catálogo (Configurações › Alertas) → contagens por tipo. k = quilometragem, f = combustível (podem faltar). */
+function fvAlertCounts(d, k, f) {
+  const cfg = d.alertCfg ?? {}, on = (key) => cfg[key]?.on !== false, P = (key) => cfg[key]?.params ?? {};
+  const V = d.vehicles, out = [];
+  const add = (key, sec, label, list, sub) => { if (on(key)) out.push({ key, sec, label, n: list == null ? null : Array.isArray(list) ? list.length : list, list: Array.isArray(list) ? list : null, sub }); };
+  const fx = f && f.totals.tx ? f : null; // período sem transações do extrato: não há nada para conferir
+  add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) : null,
+    fx ? `${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões por associar` : 'sem extrato neste período');
+  add('quilometragem', 'quilometragem', 'Quilometragem', k && !k.tripsPending ? k.alerts : null, k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas');
+  add('parada', 'paradas', `Paradas há +${d.stopH} h`, V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH), 'viaturas sem andar');
+  add('sem_sinal', 'paradas', `Sem sinal há +${d.silentLimitH ?? d.stopH} h`, V.filter((v) => v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH)), 'centralina sem comunicar');
+  add('velocidade', 'viaturas', `Pico ≥ ${P('velocidade').kmh ?? 140} km/h`, V.filter((v) => v.max >= (P('velocidade').kmh ?? 140)).sort((a, b) => b.max - a.max), 'viaturas neste período');
+  add('acima_limite', 'viaturas', `Acima do limite > ${P('acima_limite').pct ?? 15}%`, V.filter((v) => v.overPct > (P('acima_limite').pct ?? 15) && v.km >= (P('acima_limite').minKm ?? 50)).sort((a, b) => b.overPct - a.overPct), 'do tempo de condução');
+  add('sem_cartao', 'semcartao', `Sem cartão > ${P('sem_cartao').n ?? 10} viagens`, V.filter((v) => v.noCard > (P('sem_cartao').n ?? 10)).sort((a, b) => b.noCard - a.noCard), 'viaturas neste período');
+  add('fora_horas', 'viaturas', 'Fora de horas', V.filter((v) => v.night > 0).sort((a, b) => b.night - a.night), `${P('fora_horas').from ?? '22:00'}–${P('fora_horas').to ?? '06:00'}${P('fora_horas').weekend ? ' e fins de semana' : ''}`);
+  return out;
+}
 /** Contadores na lateral (com o que já está em memória; atualizam quando cada secção carrega). */
 function fvBadges() {
   const d = fvCache?.data, k = kmCache?.data, f = fuCache?.data;
-  const stopped = d ? d.vehicles.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH).length : null;
-  const fuelN = f ? f.totals.alerts + (f.sensors?.length ?? 0) : null, kmN = k && !k.tripsPending ? k.alerts.length : null;
-  const n = { paradas: stopped, semcartao: d?.noCard.total ?? null, quilometragem: kmN, combustivel: fuelN,
-    alertas: [stopped, kmN, fuelN].some((x) => x != null) ? (stopped ?? 0) + (kmN ?? 0) + (fuelN ?? 0) : null };
+  const counts = d ? fvAlertCounts(d, k, f) : [];
+  const get = (key) => counts.find((c) => c.key === key)?.n ?? null;
+  const total = counts.reduce((s, c) => s + (c.n ?? 0), 0);
+  const n = { paradas: get('parada'), semcartao: d?.noCard.total ?? null, quilometragem: get('quilometragem'), combustivel: get('combustivel'), alertas: counts.length ? total : null };
   for (const a of document.querySelectorAll('#side a[data-sec]')) {
     a.querySelector('.navbadge')?.remove();
     const x = n[a.dataset.sec];
-    if (x) a.append(h('span', { class: 'navbadge', title: a.dataset.sec === 'alertas' ? 'Combustível + quilometragem + paradas' : '' }, x > 999 ? '999+' : String(x)));
+    if (x) a.append(h('span', { class: 'navbadge', title: a.dataset.sec === 'alertas' ? 'Soma dos alertas ligados em Configurações' : '' }, x > 999 ? '999+' : String(x)));
   }
 }
 
@@ -1494,10 +1511,10 @@ function fleetBody(d, from, to, sec) {
       stopped.length ? table(['Viatura', 'Parada há', 'Última viagem', 'Estado', 'Onde está', ''], stopped.map((v) => h('tr',
         h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')),
         td(hoursLabel(v.stoppedH)), td(v.lastMove ? fleetWhen(new Date(v.lastMove)) : '—'),
-        h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal')),
+        h('td', v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH) ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal')),
         h('td', { class: 'small' }, v.addr || '—'),
         h('td', v.lastMove ? h('button', { class: 'btn sm', type: 'button', title: 'Rota do último dia em que andou', onclick: () => openRoute(v, isoDay(new Date(v.lastMove))) }, 'Rota') : null))))
-        : h('p', { class: 'muted' }, 'Nenhuma viatura parada há mais de 48 horas.'));
+        : h('p', { class: 'muted' }, `Nenhuma viatura parada há mais de ${d.stopH} horas.`));
   }
 
   if (tab === 'painel') fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to);
@@ -1508,7 +1525,7 @@ function fleetBody(d, from, to, sec) {
   const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
     : d.fills.pending && ['viaturas', 'painel'].includes(tab) ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
   const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
-  const silent = stopped.filter((v) => v.silentH > d.stopH).length;
+  const silent = stopped.filter((v) => v.silentH > (d.silentLimitH ?? d.stopH)).length;
   // faixa de números só nas secções de operação (o Painel tem os seus cartões; combustível e quilometragem têm a sua)
   const strip = ['viaturas', 'motoristas', 'paradas', 'semcartao'].includes(tab) ? fvStrip([
     ['viaturas', String(V.length), `viaturas · ${num(km, 0)} km`],
@@ -1535,7 +1552,7 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
       kpiGo('viaturas', 'Consumo médio', kmL ? `${num((lL / kmL) * 100, 1)}` : '—', `L/100 km · ${withL.length} viaturas com dados`),
       kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
       kpiGo('semcartao', 'Viagens sem cartão', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : ''),
-      kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal`, stopped.length ? 'bad' : '')),
+      kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > (d.silentLimitH ?? d.stopH)).length} sem sinal`, stopped.length ? 'bad' : '')),
     h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
     h('div', { class: 'fvgrid2' },
       top('Maior consumo (L/100 km)', 'viaturas', V.filter((v) => v.l100 != null).sort((a, b) => b.l100 - a.l100).slice(0, 5),
@@ -1550,55 +1567,86 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
     const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el;
   })); });
 }
-/** Contagens de alertas de todas as áreas (usa o que já está em memória; senão pede). */
+/** Contagens dos alertas ligados (pede quilometragem e combustível se ainda não estiverem em memória). */
 async function fvAlertSummary(d, stopped, from, to) {
   const fk = `${+from}|${+to}`;
   const [k, f] = await Promise.all([
     kmCache && !kmCache.data.tripsPending ? kmCache.data : api('GET', '/api/frota/km').then((x) => { if (!x.tripsPending) kmCache = { at: Date.now(), data: x }; return x; }).catch(() => null),
     fuCache?.key === fk ? fuCache.data : api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`).then((x) => { fuCache = { key: fk, data: x }; return x; }).catch(() => null)]);
   fvBadges();
-  const fast = d.vehicles.filter((v) => v.max >= 140).length;
-  return [
-    ['combustivel', f ? f.totals.alerts : '—', 'Combustível', f ? `${f.sensors?.length ?? 0} centralina(s) suspeita(s) · ${f.totals.toLink} cartões por associar` : 'sem extrato', 'bad'],
-    ['quilometragem', k && !k.tripsPending ? k.alerts.length : '—', 'Quilometragem', k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas', 'bad'],
-    ['paradas', stopped.length, `Paradas +${d.stopH} h`, `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina`, 'bad'],
-    ['viaturas', fast, 'Pico ≥ 140 km/h', 'viaturas neste período', 'bad'],
-  ];
+  return fvAlertCounts(d, k, f).map((c) => [c.sec, c.n ?? '—', c.label, c.sub, 'bad']);
 }
 
-/** Alertas: caixa única com o que precisa de atenção em todas as áreas. */
+/** Alertas: caixa única com os tipos ligados em Configurações › Alertas. */
 function fvAlertas(pane, d, V, NC, stopped, from, to) {
   const box = h('div', h('p', { class: 'muted' }, 'A juntar os alertas…'));
   pane.append(box);
   (async () => {
-    const sum = await fvAlertSummary(d, stopped, from, to);
+    await fvAlertSummary(d, stopped, from, to);
     if (!box.isConnected) return;
-    const k = kmCache?.data, f = fuCache?.data;
-    const sec = (title, n, go, content) => h('details', { class: 'panel fold fvalert', open: !!n },
-      h('summary', h('span', h('b', title), ' ', chip(n ? 'bad' : '', String(n))), h('a', { class: 'small', href: `#/rastreioviaturas/${go}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
-    const fuelRows = f ? f.rows.filter((r) => r.status === 'alerta').sort((a, b) => (a.at < b.at ? 1 : -1)) : [];
-    const fast = V.filter((v) => v.max >= 140).sort((a, b) => b.max - a.max);
-    box.replaceChildren(
-      h('div', { class: 'kpis' }, ...sum.map(([s, n, label, sub, cls]) => { const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(s); return el; })),
-      sec('Combustível', fuelRows.length + (f?.sensors?.length ?? 0), 'combustivel', h('div',
+    const k = kmCache?.data, f = fuCache?.data, counts = fvAlertCounts(d, k, f);
+    const sec = (c, content) => h('details', { class: 'panel fold fvalert', open: !!c.n },
+      h('summary', h('span', h('b', c.label), ' ', chip(c.n ? 'bad' : '', String(c.n ?? '—')), ' ', h('span', { class: 'small muted' }, c.sub)), h('a', { class: 'small', href: `#/rastreioviaturas/${c.sec}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
+    const veh = (v) => h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || ''));
+    const vtable = (cols, list, cells) => (list?.length ? table(['Viatura', ...cols], list.slice(0, 30).map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, veh(v), ...cells(v)))) : h('p', { class: 'muted small' }, 'Nenhuma.'));
+    const content = {
+      combustivel: () => { const rows = f ? f.rows.filter((r) => r.status === 'alerta').sort((a, b) => (a.at < b.at ? 1 : -1)) : []; return h('div',
         f?.sensors?.length ? h('p', { class: 'small' }, chip('warn', 'centralina não deteta'), ' ', f.sensors.map((s) => s.plate).join(', ')) : null,
-        fuelRows.length ? table(['Data', 'Viatura', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo'], fuelRows.slice(0, 15).map((r) => h('tr',
+        rows.length ? table(['Data', 'Viatura', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo'], rows.slice(0, 15).map((r) => h('tr',
           td(fleetWhen(new Date(r.at))), h('td', h('b', r.plate ?? r.label), h('div', { class: 'muted small' }, r.model || '')), td(num(r.litres, 1), true), td(r.detected == null ? '—' : num(r.detected, 1), true),
           h('td', r.reasons.map((x) => chip('bad', FU_REASON[x] ?? x)))))) : h('p', { class: 'muted small' }, f ? 'Sem alertas de combustível neste período.' : 'Sem extrato importado para este período.'),
-        fuelRows.length > 15 ? h('p', { class: 'small muted' }, `+${fuelRows.length - 15} — ver todos em Combustível.`) : null)),
-      sec('Quilometragem', k && !k.tripsPending ? k.alerts.length : 0, 'quilometragem', k?.alerts?.length
+        rows.length > 15 ? h('p', { class: 'small muted' }, `+${rows.length - 15} — ver todos em Combustível.`) : null); },
+      quilometragem: () => (k?.alerts?.length
         ? table(['Viatura', 'Regra', { t: 'Km na janela', n: true }, { t: 'Km/dia', n: true }], k.alerts.map((a) => h('tr',
           h('td', h('b', a.plate), h('div', { class: 'muted small' }, a.model || '')), td(ruleLabel({ km: a.limit, days: a.days })), td(num(a.km, 0), true), td(num(a.perDay, 0), true))))
         : h('p', { class: 'muted small' }, k?.rules?.some((r) => r.active) ? 'Nenhuma viatura acima dos limites.' : 'Sem regras ativas — crie-as em Configurações.')),
-      sec(`Paradas há mais de ${d.stopH} h`, stopped.length, 'paradas', stopped.length
-        ? table(['Viatura', 'Parada há', 'Estado'], stopped.map((v) => h('tr', h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '')), td(hoursLabel(v.stoppedH)),
-          h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal')))))
-        : h('p', { class: 'muted small' }, 'Nenhuma.')),
-      sec('Pico de velocidade ≥ 140 km/h', fast.length, 'viaturas', fast.length
-        ? table(['Viatura', { t: 'Pico', n: true }, { t: 'Acima do limite', n: true }], fast.map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '')), h('td', { class: `n${speedCls(v.max)}` }, `${v.max} km/h`), td(v.overPct == null ? '—' : `${fmt1(v.overPct)}%`, true))))
-        : h('p', { class: 'muted small' }, 'Nenhuma.')),
-      sec('Viagens sem cartão de condutor', NC.total, 'semcartao', h('p', { class: 'small' }, `${NC.total} viagens (${num(NC.km, 0)} km) sem motorista identificado neste período. Abra «Sem cartão» para ver por viatura.`)));
+      parada: (c) => vtable(['Parada há', 'Estado'], c.list, (v) => [td(hoursLabel(v.stoppedH)), h('td', v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH) ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal'))]),
+      sem_sinal: (c) => vtable(['Sem sinal há', 'Onde estava'], c.list, (v) => [td(hoursLabel(v.silentH)), h('td', { class: 'small' }, v.addr || '—')]),
+      velocidade: (c) => vtable([{ t: 'Pico', n: true }, { t: 'Acima do limite', n: true }], c.list, (v) => [h('td', { class: `n${speedCls(v.max)}` }, `${v.max} km/h`), td(v.overPct == null ? '—' : `${fmt1(v.overPct)}%`, true)]),
+      acima_limite: (c) => vtable([{ t: 'Acima do limite', n: true }, { t: 'Km', n: true }, { t: 'Pico', n: true }], c.list, (v) => [td(`${fmt1(v.overPct)}%`, true), td(num(v.km, 0), true), h('td', { class: `n${speedCls(v.max)}` }, v.max == null ? '—' : `${v.max} km/h`)]),
+      sem_cartao: (c) => vtable([{ t: 'Viagens sem cartão', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true)]),
+      fora_horas: (c) => vtable([{ t: 'Viagens fora de horas', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.night), true), td(num(v.nightKm ?? 0, 0), true)]),
+    };
+    box.replaceChildren(
+      h('div', { class: 'kpis' }, ...counts.map((c) => { const el = kpi(c.label, String(c.n ?? '—'), c.sub, c.n ? 'bad' : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(c.sec); return el; })),
+      ...counts.map((c) => sec(c, content[c.key](c))),
+      counts.length ? null : h('p', { class: 'muted' }, 'Nenhum tipo de alerta ligado. Ligue-os em Configurações › Alertas.'),
+      h('p', { class: 'small muted' }, h('a', { href: '#/rastreioviaturas/configuracoes' }, 'Configurar que alertas aparecem e os seus limites →')));
   })();
+}
+
+/** Configurações › Alertas: catálogo com ligar/desligar e limites de cada tipo (grava ao alterar). */
+function alertCatalogSection(onChange) {
+  const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
+  const FIELDS = { kmh: ['km/h', 'number'], pct: ['%', 'number'], minKm: ['km mínimos', 'number'], h: ['horas', 'number'], n: ['viagens', 'number'], from: ['das', 'time'], to: ['às', 'time'], weekend: ['fins de semana', 'checkbox'], overPct: ['% litros a mais', 'number'], matchH: ['h janela', 'number'], sensorPct: ['% centralina', 'number'] };
+  const draw = async () => {
+    let r;
+    try { r = await api('GET', '/api/frota/alertas/config'); } catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
+    box.replaceChildren(
+      h('p', { class: 'muted small' }, 'Ligue os alertas que quer acompanhar e ajuste os limites. Os ligados aparecem em «Alertas» e contam no número da lateral. Grava ao alterar.'),
+      h('div', { class: 'fvcat' }, Object.values(r.types).map((t) => {
+        const out = h('span', { class: 'small', 'aria-live': 'polite' });
+        const on = h('input', { type: 'checkbox', checked: t.on, 'aria-label': `Ligar «${t.label}»` });
+        const inputs = Object.entries(t.params).map(([p, v]) => {
+          const [lbl, type] = FIELDS[p] ?? [p, 'number'];
+          const i = h('input', type === 'checkbox' ? { type, checked: !!v, 'data-p': p } : { type, value: v, 'data-p': p, style: type === 'number' ? 'width:90px' : '' });
+          return h('label', { class: 'small' }, type === 'checkbox' ? [i, ` ${lbl}`] : [i, ` ${lbl}`]);
+        });
+        const save = async () => {
+          const params = {};
+          for (const i of row.querySelectorAll('input[data-p]')) params[i.dataset.p] = i.type === 'checkbox' ? (i.checked ? 1 : 0) : i.value;
+          try { await api('POST', '/api/frota/alertas/config', { key: t.key, on: on.checked, params }); out.textContent = 'Guardado'; out.className = 'small ok-t'; fvCache = null; onChange?.(); setTimeout(() => { out.textContent = ''; }, 2000); }
+          catch (e) { out.textContent = e.message; out.className = 'small bad-t'; }
+        };
+        const row = h('div', { class: `fvcatrow${t.on ? '' : ' off'}`, onchange: () => { row.classList.toggle('off', !on.checked); save(); } },
+          h('label', { class: 'fvcatname' }, on, ' ', h('b', t.label)),
+          h('div', { class: 'fvcatpar' }, ...inputs, out),
+          h('div', { class: 'small muted' }, t.help, t.by ? ` · alterado por ${t.by}` : ''));
+        return row;
+      })));
+  };
+  draw();
+  return box;
 }
 
 /** Rotas: escolher viatura (pesquisa por matrícula/modelo) e ver o percurso por dia, semana ou período. */
@@ -1822,7 +1870,7 @@ function fleetSettingsBody(onChange) {
       ...d.rules.map(row), h('h3', 'Nova regra'), row(null));
   };
   draw();
-  return h('div', { class: 'kmset' }, h('section', { class: 'fvset' }, h('h2', 'Alertas de quilometragem'), list), h('section', { class: 'fvset' }, h('h2', 'Combustível de cada viatura'), fuelTypesSection(onChange)));
+  return h('div', { class: 'kmset' }, h('section', { class: 'fvset' }, h('h2', 'Alertas'), alertCatalogSection(onChange)), h('section', { class: 'fvset' }, h('h2', 'Regras de quilometragem'), list), h('section', { class: 'fvset' }, h('h2', 'Combustível de cada viatura'), fuelTypesSection(onChange)));
 }
 
 /** Combustível de cada viatura (a Cartrack não o indica): usado no alerta «combustível errado». Pré-preenchido com a sugestão dos extratos. */

@@ -440,3 +440,11 @@ details.fvalert>summary{display:flex;justify-content:space-between;align-items:c
 .fvset h2{margin:0 0 8px;font-size:17px}
 @media (max-width:560px){.fvgrid2{grid-template-columns:1fr}.fvstamp{display:none}}
 .fvtop{position:relative;z-index:30}
+.fvcat{display:grid;gap:8px}
+.fvcatrow{display:grid;grid-template-columns:minmax(220px,280px) 1fr;gap:4px 16px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel-2)}
+.fvcatrow>.small.muted{grid-column:1/-1}
+.fvcatrow.off{opacity:.6}
+.fvcatname{display:flex;align-items:center;gap:6px;cursor:pointer}
+.fvcatpar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.fvcatpar input[type=number],.fvcatpar input[type=time]{padding:4px 8px}
+@media (max-width:700px){.fvcatrow{grid-template-columns:1fr}}

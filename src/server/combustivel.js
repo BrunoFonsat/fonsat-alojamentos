@@ -7,6 +7,7 @@ import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
 import { fleetStatus } from './cartrack.js';
 import { ensureFillsFor, plateKey } from './frota.js';
+import { alertConfig } from './alertas.js';
 
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 const DAY = 864e5;
@@ -172,6 +173,8 @@ export async function fuelReport(db, q) {
   if (Number.isNaN(+from) || Number.isNaN(+to) || from >= to) throw fail(422, 'Período inválido.');
   if (+to - +from > 92 * DAY + 36e5) throw fail(422, 'Período demasiado longo (máximo 92 dias).');
   const fromI = from.toISOString(), toI = to.toISOString();
+  const fc = (await alertConfig(db)).combustivel.params;
+  const MATCH_H = fc.matchH, OVER_PCT = fc.overPct, SENSOR_PCT = fc.sensorPct;
   let fleet = [];
   try { fleet = (await fleetStatus()).vehicles; } catch { /* sem Cartrack: concilia o que puder */ }
   const fleetBy = new Map(fleet.map((v) => [plateKey(v.plate), v]));

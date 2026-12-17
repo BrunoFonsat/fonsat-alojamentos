@@ -7,6 +7,7 @@ import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from
 import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus } from './cartrack.js';
 import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
+import { alertConfig, saveAlertConfig } from './alertas.js';
 import { importCepsa, fuelReport, linkCard, unlinkCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
@@ -1251,6 +1252,15 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       try { return send(res, 200, await fleetStatus()); } catch (e) { throw new HttpError(e.status || 502, e.message); }
     }
     // rastreio de viaturas (página própria): master e gestores; os outros perfis não veem a rota
+    // catálogo de alertas da frota (Configurações › Alertas): master e gestores
+    if (p === '/api/frota/alertas/config') {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      try {
+        if (m === 'GET') return send(res, 200, { types: await alertConfig(db) });
+        if (m === 'POST') return send(res, 200, await saveAlertConfig(db, u, await readJson(req)));
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
+      throw new HttpError(404, 'Não encontrado.');
+    }
     // quilometragem (regras em «Configurações da frota» e alertas): master e gestores
     if (p.startsWith('/api/frota/km')) {
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
