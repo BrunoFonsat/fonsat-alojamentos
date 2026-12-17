@@ -1491,17 +1491,23 @@ function fuelBody(d, reload, openRoute) {
   // formulário de associação (cartão → viatura desde uma data)
   const linkForm = (label, preset = {}) => {
     const type = h('select', { 'aria-label': 'Tipo' }, Object.entries(d.linkTypes).map(([k, l]) => h('option', { value: k, selected: (preset.type ?? 'frota') === k }, l)));
-    const plate = h('input', { type: 'text', list: 'fu-plates', value: preset.plate ?? '', placeholder: 'Matrícula', 'aria-label': 'Matrícula', style: 'width:130px' });
+    // viatura da frota: escolher da lista da Cartrack; funcionário/alugado: matrícula escrita à mão
+    const inFleet = d.fleet.some((v) => v.plate === preset.plate);
+    const pick = h('select', { 'aria-label': 'Viatura da frota', style: 'max-width:260px' }, h('option', { value: '' }, 'Escolher viatura…'),
+      d.fleet.map((v) => h('option', { value: v.plate, selected: v.plate === preset.plate }, v.model ? `${v.plate} · ${v.model}` : v.plate)));
+    const typed = h('input', { type: 'text', value: inFleet ? '' : preset.plate ?? '', placeholder: 'Matrícula', 'aria-label': 'Matrícula', style: 'width:130px' });
+    const plate = { get value() { return type.value === 'frota' ? pick.value : typed.value; } };
     const since = h('input', { type: 'date', value: preset.since ?? isoDay(new Date()), 'aria-label': 'Desde' });
     const out = h('span', { class: 'small', 'aria-live': 'polite' });
     const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+      if (type.value === 'frota' && !pick.value) { out.textContent = 'Escolha a viatura.'; return; }
       save.disabled = true;
       try { await api('POST', '/api/frota/combustivel/cartao', { label, type: type.value, plate: plate.value, since: since.value }); reload(); }
       catch (e) { out.textContent = e.message; save.disabled = false; }
     } }, 'Guardar');
-    type.onchange = () => { plate.hidden = type.value === 'nenhum'; };
-    plate.hidden = type.value === 'nenhum';
-    return h('span', { class: 'fuform' }, type, plate, h('span', { class: 'small muted' }, 'desde'), since, save, out);
+    const sync = () => { pick.hidden = type.value !== 'frota'; typed.hidden = type.value === 'frota' || type.value === 'nenhum'; };
+    type.onchange = sync; sync();
+    return h('span', { class: 'fuform' }, type, pick, typed, h('span', { class: 'small muted' }, 'desde'), since, save, out);
   };
 
   if (mem.fuTab === 'alertas') {
