@@ -120,10 +120,13 @@ test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito
     const m = await login('m@t.pt'), g = await login('g@t.pt'), d = await login('d@t.pt');
     const qs = `from=${new Date(now - 7 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`;
     assert.equal((await d('GET', `/api/frota/resumo?${qs}`)).status, 404); // diretor (e outros perfis): não existe
-    assert.equal((await g('GET', `/api/frota/resumo?${qs}`)).status, 200); // gestor vê
+    // cópia aos bocados (limite de tempo do Vercel): com orçamento 0 não copia nada e diz quantos dias faltam
+    const part = await g('GET', `/api/frota/resumo?${qs}&budget=0`);
+    assert.equal(part.status, 200); assert.ok(part.json.tripsPending >= 30, String(part.json.tripsPending));
+    assert.equal((await g('GET', `/api/frota/resumo?${qs}`)).status, 200); // gestor vê (copia tudo)
     await fillsIdle(); // os abastecimentos copiam-se em segundo plano
     let r = await m('GET', `/api/frota/resumo?${qs}`);
-    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.tripsPending, 0);
     const a = r.json.vehicles.find((v) => v.plate === 'AA-00-AA'), b = r.json.vehicles.find((v) => v.plate === 'BB-11-BB');
     assert.equal(a.km, 400); assert.equal(a.trips, 2); assert.equal(a.max, 130); assert.equal(a.avg, 100);
     assert.equal(a.litres, 70); assert.equal(a.fills, 2);

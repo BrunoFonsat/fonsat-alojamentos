@@ -96,13 +96,18 @@ async function syncTripsDay(db, day) {
   await writeBatch(db, stmts);
   await mark(db, 'trips', day);
 }
-/** Garante as viagens copiadas para os dias do período (na hora: ~1 s por dia em falta). */
-async function ensureTrips(db, from, to, force) {
-  let pulled = 0;
-  for (const day of daysIn(from, to)) {
-    if (await needs(db, 'trips', day, force)) { await once(`trips|${day}`, () => syncTripsDay(db, day)); pulled++; }
+export const TRIPS_BUDGET_MS = 20000; // no Vercel um pedido não pode demorar muito: copia no máximo ~20 s e a página continua sozinha
+/** Garante as viagens copiadas para os dias do período (~1 s por dia em falta; mais recentes primeiro). Devolve quantos dias ficaram por copiar. */
+async function ensureTrips(db, from, to, force, budget = TRIPS_BUDGET_MS) {
+  const until = Date.now() + budget;
+  const want = [];
+  for (const day of daysIn(from, to).reverse()) if (await needs(db, 'trips', day, force)) want.push(day);
+  let left = want.length;
+  for (const day of want) {
+    if (Date.now() > until) break;
+    await once(`trips|${day}`, () => syncTripsDay(db, day)); left--;
   }
-  return pulled;
+  return left;
 }
 const tripRow = (t) => ({
   id: t.id, plate: t.plate, start: t.start, end: t.end_at, secs: t.secs, idle: t.idle, km: t.km, max: t.max, speeding: t.speeding, harsh: t.harsh,
@@ -148,7 +153,7 @@ export async function fleetSummary(db, q) {
   const last30 = new Date(Date.now() - 30 * DAY);
   const status = await fleetStatus();
   // viagens do período e dos últimos 30 dias (para saber há quanto tempo cada viatura está parada)
-  await ensureTrips(db, from < last30 ? from : last30, new Date(Math.max(+to, Date.now())), force);
+  const tripsLeft = await ensureTrips(db, from < last30 ? from : last30, new Date(Math.max(+to, Date.now())), force, q.budget ? Number(q.budget) : undefined);
   const fillState = await ensureFills(db, from, to, force);
   const list = (await db.all('SELECT * FROM fleet_trips WHERE start >= ? AND start < ? ORDER BY start', [from.toISOString(), to.toISOString()])).map(tripRow);
   const lastMove = new Map((await db.all('SELECT plate, MAX(COALESCE(end_at, start)) AS t FROM fleet_trips WHERE start >= ? GROUP BY plate', [last30.toISOString()])).map((r) => [plateKey(r.plate), r.t]));
@@ -217,7 +222,7 @@ export async function fleetSummary(db, q) {
     updatedAt: todayRow?.at ?? null,
     vehicles, drivers,
     noCard: { total: noCard.length, km: r1(noCard.reduce((s, t) => s + t.km, 0)), trips: noCard.slice(0, NO_CARD_MAX).map(({ driverId, driver, a, b, ...t }) => t) },
-    tripsTotal: list.length,
+    tripsTotal: list.length, tripsPending: tripsLeft,
     fills: { ...fillState, rows: fills.length },
   };
 }

@@ -1300,6 +1300,8 @@ function viewFleetPage() {
     refreshing = false;
     if (!page.isConnected) return;
     stamp.textContent = d.updatedAt ? `Dados de hoje copiados às ${hhmm(d.updatedAt)} · voltam a ser pedidos no máximo a cada ${d.freshMin} min` : '';
+    // primeira cópia do mês ainda a meio (o servidor copia aos bocados): continua sozinho
+    if (d.tripsPending) { body.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Só acontece na primeira vez; continua sozinho…`)); fvCache = null; setTimeout(() => { if (page.isConnected) load(); }, 500); return; }
     body.replaceChildren(fleetBody(d, routeBox, from, to));
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) { fvCache = null; load(); } }, 20000);
