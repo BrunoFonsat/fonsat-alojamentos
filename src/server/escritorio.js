@@ -8,6 +8,16 @@ import ExcelJS from 'exceljs';
 import { plateKey } from './frota.js';
 import { fuelReport, cardKind, linkCard } from './combustivel.js';
 
+// Gralha evidente na folha: a matrícula do escritório não existe na frota e difere da real só num carácter
+// ou em dois caracteres seguidos trocados (ex.: BT-07-EU ↔ BT-07-UE, 4744-JRZ ↔ 4744JR2, 5293-JMH ↔ 5993JMH).
+export function isTypo(a, b) {
+  const x = plateKey(a), y = plateKey(b);
+  if (x === y || x.length !== y.length) return false;
+  const d = [...x].map((ch, i) => (ch !== y[i] ? i : -1)).filter((i) => i >= 0);
+  return d.length === 1 || (d.length === 2 && d[1] === d[0] + 1 && x[d[0]] === y[d[1]] && x[d[1]] === y[d[0]]);
+}
+// Mesma viatura: igual, ou gralha (uma das duas matrículas não existe na frota, por isso não são duas viaturas reais).
+const samePlate = (a, b, inFleet) => plateKey(a) === plateKey(b) || (!(inFleet.has(plateKey(a)) && inFleet.has(plateKey(b))) && isTypo(a, b));
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const cell = (v) => String(v && typeof v === 'object' ? (v.richText ? v.richText.map((x) => x.text).join('') : v.result ?? v.text ?? '') : v ?? '').trim();
 const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -81,7 +91,14 @@ export async function officePlan(db, buf) {
     const since = first.get(label) ?? new Date().toISOString().slice(0, 10);
     const entry = { ...base, kind, type, since, app };
     if ((platesOf.get(label)?.size ?? 0) > 1) { items.push({ ...entry, action: 'nao_coincide', why: `O escritório tem este cartão em ${platesOf.get(label).size} viaturas` }); continue; }
-    if (app && plateKey(app.plate) === pk) items.push({ ...entry, action: app.source === 'sugestao' ? 'associar' : 'ja', why: app.source === 'associado' ? 'Já associado à mesma viatura' : app.source === 'cartao' ? 'Cartão com a matrícula da própria viatura' : 'A sugestão da app coincide com a folha' });
+    if (app && plateKey(app.plate) !== pk && samePlate(app.plate, r.plate, inFleet)) {
+      // gralha: associa à matrícula real (a que existe na frota; se nenhuma existir, a da folha)
+      const real = inFleet.has(plateKey(app.plate)) && !inFleet.has(pk) ? app.plate : r.plate;
+      const done = app.source === 'associado' && plateKey(app.plate) === plateKey(real);
+      items.push({ ...entry, plate: real, typo: r.plate, type: r.section === 'particulares' ? 'funcionario' : inFleet.has(plateKey(real)) ? 'frota' : 'alugado', action: done ? 'ja' : 'associar', why: `Gralha evidente: a folha diz ${r.plate}, a viatura é ${real}` });
+      continue;
+    }
+    if (app && samePlate(app.plate, r.plate, inFleet)) items.push({ ...entry, action: app.source === 'sugestao' ? 'associar' : 'ja', why: app.source === 'associado' ? 'Já associado à mesma viatura' : app.source === 'cartao' ? 'Cartão com a matrícula da própria viatura' : 'A sugestão da app coincide com a folha' });
     else if (r.section === 'particulares') items.push({ ...entry, action: 'associar', why: 'Viatura de funcionário (sem rastreio)' });
     else if (!app) items.push({ ...entry, action: 'associar', why: 'Só a folha indica a viatura (a app não tem sugestão)' });
     else items.push({ ...entry, action: 'nao_coincide', why: app.source === 'associado' ? 'Associado na app a outra viatura' : app.source === 'cartao' ? 'O cartão tem a matrícula de outra viatura' : 'A sugestão da app aponta outra viatura' });
@@ -111,10 +128,11 @@ export async function officeApply(db, user, buf, labels) {
 }
 
 /** Cartões em que a app não coincide com o escritório (para os alertas). Administrativos ficam de fora (resolvem-se à mão). */
-export async function officeMismatches(db, cards, suggestions) {
+export async function officeMismatches(db, cards, suggestions, fleetPlates = []) {
   const office = await db.all('SELECT * FROM fleet_office_cards');
   if (!office.length) return { mismatches: [], office: null, byLabel: {} };
   const cardBy = new Map(cards.map((c) => [c.label, c])), sug = new Map(suggestions.filter((s) => s.plate).map((s) => [s.label, s]));
+  const inFleet = new Set([...fleetPlates.map(plateKey), ...(await db.all('SELECT DISTINCT plate FROM fleet_fills')).map((r) => plateKey(r.plate))]);
   const out = [];
   for (const o of office) {
     const c = cardBy.get(o.label);
@@ -122,7 +140,7 @@ export async function officeMismatches(db, cards, suggestions) {
     if (o.plate.includes(' / ')) { out.push({ label: o.label, kind: c.kind, office: { plate: o.plate, section: o.section, brand: o.brand, model: o.model }, app: { plate: '—', source: 'varias' }, n: c.n, litres: c.litres }); continue; }
     const cur = c.current && c.current.type !== 'nenhum' && c.current.plate ? c.current.plate : null;
     const app = cur ? { plate: cur, source: 'associado' } : c.kind === 'matricula' ? { plate: c.label, source: 'cartao' } : sug.get(o.label) ? { plate: sug.get(o.label).plate, source: 'sugestao' } : null;
-    if (app && plateKey(app.plate) !== plateKey(o.plate)) out.push({ label: o.label, kind: c.kind, office: { plate: o.plate, section: o.section, brand: o.brand, model: o.model }, app, n: c.n, litres: c.litres });
+    if (app && !samePlate(app.plate, o.plate, inFleet)) out.push({ label: o.label, kind: c.kind, office: { plate: o.plate, section: o.section, brand: o.brand, model: o.model }, app, n: c.n, litres: c.litres });
   }
   const last = office.reduce((a, b) => (a.at > b.at ? a : b));
   const byLabel = Object.fromEntries(office.map((o) => [o.label, { plate: o.plate, section: o.section, brand: o.brand, model: o.model }]));

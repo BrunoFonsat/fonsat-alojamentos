@@ -8,6 +8,7 @@ import ExcelJS from 'exceljs';
 import { openDb } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
 import { upsertUser } from '../src/server/auth.js';
+import { isTypo } from '../src/server/escritorio.js';
 
 const PW = 'segredo-forte-123';
 delete process.env.CARTRACK_URL; delete process.env.CARTRACK_KEY; delete process.env.CARTRACK_USER;
@@ -99,4 +100,13 @@ test('controlo de frota do escritório: só master; associa o que coincide/só a
     assert.ok(log.some((s) => /Controlo de frota do escritório importado \(folha «ATUALIZADA 09-12»\): .*2 associados/.test(s)), log.join('\n'));
     assert.ok(log.some((s) => s === 'Cartão 1111AAA associado a viatura de funcionário 2222-BBB desde 06/10/2026 (controlo do escritório)'), log.join('\n'));
   } finally { server.close(); }
+});
+
+test('escritório: gralhas evidentes de matrícula (um carácter ou dois seguidos trocados)', () => {
+  assert.equal(isTypo('ZZ-01-AB', 'ZZ-01-BA'), true); // dois seguidos trocados
+  assert.equal(isTypo('9999-XYZ', '9999XY2'), true); // um carácter
+  assert.equal(isTypo('1111-KLM', '1711KLM'), true);
+  assert.equal(isTypo('1111-KLM', '1111-KLM'), false); // igual não é gralha
+  assert.equal(isTypo('1111-KLM', '2211-KLM'), false); // dois caracteres diferentes
+  assert.equal(isTypo('1111-KLM', '1111-KL'), false); // tamanho diferente
 });

@@ -312,7 +312,7 @@ export async function fuelReport(db, q) {
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
     lastStatement: await lastStatement(db),
     rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
-    ...(await officeMismatches(db, cardRows, suggestions).then(({ mismatches, office, byLabel }) => ({ officeMismatch: mismatches, office, officeByLabel: byLabel }))),
+    ...(await officeMismatches(db, cardRows, suggestions, fleet.map((v) => v.plate)).then(({ mismatches, office, byLabel }) => ({ officeMismatch: mismatches, office, officeByLabel: byLabel }))),
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
   };
 }

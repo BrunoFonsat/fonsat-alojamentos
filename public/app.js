@@ -1721,6 +1721,12 @@ function fuelPdfReport(d, R, cardName) {
     e.n++; e.l += r.litres; e.eur += r.amount; if (r.at < e.first) e.first = r.at; if (r.at > e.last) e.last = r.at; g.set(r.label, e);
   }
   const l2 = [...g.values()].sort((a, b) => b.l - a.l);
+  // lista 3: o escritório indica a viatura, mas a app não tem como confirmar (cartão por associar, sem sugestão da Cartrack). Administrativos ficam de fora (resolvem-se à mão).
+  const g3 = new Map(), inL1 = new Set(l1.map((x) => x.label));
+  for (const r of R.filter((x) => x.status === 'por_associar' && x.kind !== 'administrativo' && d.officeByLabel?.[x.label] && !inL1.has(x.label))) {
+    const e = g3.get(r.label) ?? { label: r.label, office: d.officeByLabel[r.label], n: 0, l: 0, eur: 0 }; e.n++; e.l += r.litres; e.eur += r.amount; g3.set(r.label, e);
+  }
+  const l3 = [...g3.values()].sort((a, b) => a.office.plate.localeCompare(b.office.plate));
   const kindTxt = { generico: 'Genérico', administrativo: 'Administrativo', matricula: 'Com matrícula' };
   const now = new Date();
   const html = `<!doctype html><html lang="pt-PT"><head><meta charset="utf-8"><title>Fonsat — Cartões de combustível × viaturas — ${esc(period)}</title>
@@ -1738,6 +1744,7 @@ h1{font-size:18px;margin:16px 0 2px}.sub{color:#687684;margin:0 0 12px}
 .kpi{flex:1;border:1px solid #e3e8ed;border-radius:10px;padding:10px 12px;background:#f8fafb}
 .kpi b{display:block;font-size:22px;line-height:1.1}.kpi.bad b{color:#d64545}.kpi.warn b{color:#c27c00}
 h2{font-size:13px;margin:18px 0 4px;padding:6px 10px;border-radius:8px;background:#e1f2f0;color:#0b6b66}
+h2,p.note{break-after:avoid;page-break-after:avoid}
 h2.warn{background:#fff3dc;color:#8a5800}
 .note{color:#687684;margin:4px 0 8px}
 table{width:100%;border-collapse:collapse;page-break-inside:auto}
@@ -1763,6 +1770,7 @@ td.n,th.n{text-align:right;white-space:nowrap}
 <div class="kpis">
 <div class="kpi bad"><b>${l1.length}</b>viatura(s) não coincidem com o cartão indicado pelo escritório</div>
 <div class="kpi warn"><b>${l2.length}</b>cartão(ões) com abastecimentos sem nenhuma viatura</div>
+<div class="kpi"><b>${l3.length}</b>indicado(s) pelo escritório sem confirmação da app</div>
 <div class="kpi"><b>${n0(l2.reduce((s, x) => s + x.l, 0))} L</b>${e0(l2.reduce((s, x) => s + x.eur, 0))} abastecidos com cartões sem viatura</div>
 </div>
 <h2>1. Esta viatura não coincide com este cartão de abastecimento</h2>
@@ -1777,6 +1785,11 @@ ${l2.length ? `<table><thead><tr><th>Cartão de combustível</th><th>Tipo</th><t
 ${l2.map((x) => `<tr><td><div class="pl">${esc(cardName(x.label))}</div></td><td>${esc(kindTxt[x.kind] ?? x.kind)}</td><td>${x.n} · ${esc(day(x.first))}${x.first.slice(0, 10) !== x.last.slice(0, 10) ? ` a ${esc(day(x.last))}` : ''}</td>
 <td class="n">${n0(x.l)}</td><td class="n">${e0(x.eur)}</td><td>${sug.get(x.label) ? `provável ${esc(sug.get(x.label).plate)} <span class="m">(${sug.get(x.label).hits} de ${sug.get(x.label).of})</span>` : '<span class="m">sem pista</span>'}</td></tr>`).join('')}
 </tbody></table>` : '<div class="empty">Todos os cartões com abastecimentos têm viatura.</div>'}
+<h2>3. O escritório indica a viatura, mas a app não consegue confirmar</h2>
+<p class="note">Cartões que o controlo do escritório põe numa viatura, mas sem abastecimentos detetados pela Cartrack que o confirmem (viatura sem rastreio, alugada ou centralina sem dados). Confirmar e associar.</p>
+${l3.length ? `<table><thead><tr><th>Cartão de combustível</th><th>Viatura (escritório)</th><th class="n">Abast.</th><th class="n">Litros</th><th class="n">Valor</th></tr></thead><tbody>
+${l3.map((x) => `<tr><td><div class="pl">${esc(cardName(x.label))}</div></td><td><div class="pl">${esc(x.office.plate)}</div><div class="m">${esc([x.office.brand, x.office.model].filter(Boolean).join(' '))}</div></td><td class="n">${x.n}</td><td class="n">${n0(x.l)}</td><td class="n">${e0(x.eur)}</td></tr>`).join('')}
+</tbody></table>` : '<div class="empty">Nada por confirmar.</div>'}
 <div class="foot"><span>Fonsat · Documento interno e confidencial</span><span>Gerado pela app de alojamentos e frota</span></div>
 </div>
 <script>document.querySelector('img').complete ? setTimeout(() => print(), 300) : document.querySelector('img').addEventListener('load', () => setTimeout(() => print(), 300));<\/script>
