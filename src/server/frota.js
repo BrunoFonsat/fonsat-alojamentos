@@ -263,6 +263,28 @@ export async function fleetBorders(db, q) {
   return { from: from.toISOString(), to: to.toISOString(), trips: aggs.reduce((n, a) => n + a.trips, 0), crossings };
 }
 
+/** Rota verdadeira (pontos GPS) de viagens que mudam de país, por id (até 40). Pontos copiados da Cartrack por viatura e dia
+ *  só na primeira vez (fleet_points); no máximo ~20 s por pedido: os que faltam vêm em «pending» e a página pede de novo. */
+export async function borderRoutes(db, q) {
+  const ids = String(q.ids ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 40);
+  if (!ids.length) return { routes: {}, pending: [] };
+  const trips = (await db.all(`SELECT * FROM fleet_trips WHERE id IN (${ids.map(() => '?').join(',')})`, ids)).map(tripRow);
+  const until = Date.now() + TRIPS_BUDGET_MS, routes = {}, pending = [];
+  for (const t of trips) {
+    const k = plateKey(t.plate), end = t.end ?? t.start, days = daysIn(new Date(t.start), new Date(+new Date(end) + 1));
+    const missing = await missingDays(db, `pts:${k}`, days, false);
+    if (missing.length && Date.now() > until) { pending.push(t.id); continue; }
+    for (const day of missing) await once(`pts|${k}|${day}`, () => syncPointsDay(db, t.plate, day));
+    const pts = [];
+    for (const r of await db.all(`SELECT data FROM fleet_points WHERE plate=? AND day IN (${days.map(() => '?').join(',')}) ORDER BY day`, [k, ...days])) {
+      for (const p of JSON.parse(r.data)) if (p[3] >= t.start && p[3] <= end) pts.push([p[0], p[1]]);
+    }
+    const step = Math.ceil(pts.length / 400); // linha leve: até ~400 pontos por viagem
+    routes[t.id] = step > 1 ? pts.filter((p, i) => i % step === 0 || i === pts.length - 1) : pts;
+  }
+  return { routes, pending };
+}
+
 // ---------- resumo ----------
 export async function fleetSummary(db, q) {
   const { from, to } = range(q, MAX_RANGE_D);

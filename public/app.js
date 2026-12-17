@@ -1875,6 +1875,7 @@ function alertCatalogSection(onChange) {
   return box;
 }
 
+const fxRoutes = new Map(); // id da viagem → pontos da rota (já pedidos nesta sessão)
 const CT_NAME = { PT: 'Portugal', ES: 'Espanha', FR: 'França', AD: 'Andorra' };
 const ctName = (c) => CT_NAME[c] ?? c;
 const fuelCountry = (s) => { const x = String(s ?? '').toUpperCase(); return x.startsWith('PORT') ? 'PT' : /^(ESP|SPA)/.test(x) ? 'ES' : x.startsWith('FR') ? 'FR' : x.startsWith('AND') ? 'AD' : null; };
@@ -1943,20 +1944,41 @@ function fvFronteiras(pane, V, from, to) {
             h('td', { style: 'white-space:nowrap' }, dur(t)), td(num(t.km, 0), true), td(estL(t) == null ? '—' : num(estL(t), 0), true),
             h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(t.plate, isoDay(new Date(t.start))) }, 'Rota'))))))
             : h('p', { class: 'muted' }, sel === 'all' ? 'Nenhuma viagem entre países neste período.' : `Nenhuma viagem de ${ctName(O)} para ${ctName(D)} neste período.`)),
-        h('p', { class: 'small muted' }, 'Conta cada viagem da Cartrack em que o país de partida é diferente do de chegada (pela morada). No mapa, a linha liga o ponto de partida ao de chegada (não é o percurso; use «Rota»). «≈ L» = km × consumo médio da viatura; o custo estimado usa o preço médio por litro dos extratos do período. «Abastecido no destino» = pago com cartão dessa viatura no país de chegada nas 48 h seguintes (ou até voltar a mudar de país).'));
-      // mapa: partida → chegada de cada viagem (vermelho = fora de PT/ES)
+        h('p', { class: 'small muted' }, 'Conta cada viagem da Cartrack em que o país de partida é diferente do de chegada (pela morada). No mapa aparece o percurso real de cada viagem (pontos GPS da Cartrack; na primeira vez são copiados e ficam guardados). «≈ L» = km × consumo médio da viatura; o custo estimado usa o preço médio por litro dos extratos do período. «Abastecido no destino» = pago com cartão dessa viatura no país de chegada nas 48 h seguintes (ou até voltar a mudar de país).'));
+      // mapa: rota verdadeira de cada viagem (pontos GPS da Cartrack, copiados uma vez e guardados); vermelho = fora de PT/ES
       requestAnimationFrame(() => {
         if (!mapEl.isConnected) return;
-        const m = makeMap(mapEl, [40.3, -4], 5), pts = [];
-        for (const t of list) {
-          if (!t.a || !t.b) continue;
+        const m = makeMap(mapEl, [40.3, -4], 5), bounds = [];
+        const note = h('div', { class: 'fxmapnote small' });
+        mapEl.append(note);
+        const drawOne = (t) => {
+          const pts = fxRoutes.get(t.id); if (!pts?.length) return;
           const col = abroad(t) ? '#dc2626' : '#0f766e';
-          L.polyline([t.a, t.b], { color: col, weight: 3, opacity: 0.75 }).bindTooltip(`${t.plate} · ${ctName(t.o)} → ${ctName(t.d)} · ${when(t)}`, { sticky: true }).addTo(m);
-          L.circleMarker(t.a, { radius: 4, color: col, weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(m);
-          L.circleMarker(t.b, { radius: 5, color: col, weight: 2, fillColor: col, fillOpacity: 1 }).addTo(m);
-          pts.push(t.a, t.b);
-        }
-        if (pts.length) m.fitBounds(pts, { padding: [24, 24], maxZoom: 8 });
+          L.polyline(pts, { color: col, weight: 3, opacity: 0.8 }).bindTooltip(`${t.plate} · ${ctName(t.o)} → ${ctName(t.d)} · ${when(t)}`, { sticky: true }).addTo(m);
+          L.circleMarker(pts[0], { radius: 4, color: col, weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(m);
+          L.circleMarker(pts.at(-1), { radius: 5, color: col, weight: 2, fillColor: col, fillOpacity: 1 }).addTo(m);
+          bounds.push(pts[0], pts.at(-1));
+        };
+        list.forEach(drawOne);
+        let fitted = false;
+        if (bounds.length) { m.fitBounds(bounds, { padding: [24, 24], maxZoom: 8 }); fitted = true; }
+        const want = list.filter((t) => !fxRoutes.has(t.id)).map((t) => t.id);
+        const total = list.length, done = () => list.filter((t) => fxRoutes.has(t.id)).length;
+        const upd = () => { note.textContent = done() < total ? `Rotas: ${done()} de ${total} — a copiar da Cartrack (só da primeira vez)…` : ''; note.hidden = done() >= total; };
+        upd();
+        (async () => {
+          let queue = want.slice();
+          while (queue.length && mapEl.isConnected) {
+            const part = queue.slice(0, 20);
+            let x; try { x = await api('GET', `/api/frota/fronteiras/rotas?ids=${part.join(',')}`); } catch (e) { note.textContent = `Rotas: ${e.message}`; return; }
+            for (const [id, pts] of Object.entries(x.routes)) fxRoutes.set(Number(id), pts);
+            if (!mapEl.isConnected) return;
+            for (const t of list) if (part.includes(t.id) && x.routes[t.id]) drawOne(t);
+            if (bounds.length && (!fitted || !queue.slice(20).length)) { m.fitBounds(bounds, { padding: [24, 24], maxZoom: 8 }); fitted = true; }
+            queue = [...x.pending, ...queue.slice(20)];
+            upd();
+          }
+        })();
       });
     };
     draw();
