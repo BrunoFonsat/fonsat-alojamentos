@@ -1,6 +1,8 @@
-// Leitura de contratos de arrendamento com o Claude (API Anthropic): sugere proprietário, renda, caução, morada e datas.
+// Leitura de contratos de arrendamento por IA: sugere proprietário, renda, caução, morada e datas.
 // As sugestões são só isso: quem cria o alojamento confirma ou corrige cada campo antes de gravar.
+// Fornecedor pela chave que existir no ambiente: ANTHROPIC_API_KEY (Claude) ou, na falta dela, OPENAI_API_KEY (OpenAI).
 import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
 
 export const CONTRACT_MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 export const CONTRACT_MAX_BYTES = 3 * 1024 * 1024; // o Vercel aceita pedidos até ~4,5 MB; em base64 o ficheiro cresce ~33 %
@@ -34,10 +36,20 @@ Extrai só o que está escrito no contrato; nunca inventes. Se um dado não esti
 - quote: o excerto curto do contrato (até 120 caracteres) em que te baseaste, tal como está escrito; null se value for null.
 - notes: avisos curtos em português de Portugal (cálculos feitos, ambiguidades, páginas ilegíveis); null se não houver.`;
 
-let client = null;
-/** Lê o contrato (base64) e devolve { fields: { campo: { value, quote } }, notes }. */
-export async function extractContract({ mime, data }) {
-  client ??= new Anthropic({ timeout: 120_000, maxRetries: 1 });
+const fail = (msg, status) => Object.assign(new Error(msg), { status });
+const parseOut = (txt) => { try { return cleanExtraction(JSON.parse(txt)); } catch { throw fail('Não foi possível ler a resposta. Tente outra vez ou preencha à mão.', 502); } };
+
+/** Função de leitura conforme a chave configurada (null = leitura desligada: o botão só anexa o ficheiro). */
+export function contractReader(env = process.env) {
+  if (env.ANTHROPIC_API_KEY) return extractClaude;
+  if (env.OPENAI_API_KEY) return extractOpenAI;
+  return null;
+}
+
+let claude = null;
+/** Claude: lê o contrato (base64) e devolve { fields: { campo: { value, quote } }, notes }. */
+export async function extractClaude({ mime, data }) {
+  const client = (claude ??= new Anthropic({ timeout: 120_000, maxRetries: 1 }));
   const doc = mime === 'application/pdf'
     ? { type: 'document', source: { type: 'base64', media_type: mime, data } }
     : { type: 'image', source: { type: 'base64', media_type: mime, data } };
@@ -50,11 +62,44 @@ export async function extractContract({ mime, data }) {
     system: SYSTEM,
     messages: [{ role: 'user', content: [doc, { type: 'text', text: 'Extrai os dados deste contrato de arrendamento.' }] }],
   });
-  if (r.stop_reason === 'refusal') throw Object.assign(new Error('O contrato não pôde ser lido automaticamente. Preencha os dados à mão.'), { status: 422 });
-  if (r.stop_reason === 'max_tokens') throw Object.assign(new Error('O contrato é demasiado longo para ler automaticamente. Preencha os dados à mão.'), { status: 422 });
-  const txt = r.content.find((b) => b.type === 'text')?.text;
-  let out; try { out = JSON.parse(txt); } catch { throw Object.assign(new Error('Não foi possível ler a resposta. Tente outra vez ou preencha à mão.'), { status: 502 }); }
-  return cleanExtraction(out);
+  if (r.stop_reason === 'refusal') throw fail('O contrato não pôde ser lido automaticamente. Preencha os dados à mão.', 422);
+  if (r.stop_reason === 'max_tokens') throw fail('O contrato é demasiado longo para ler automaticamente. Preencha os dados à mão.', 422);
+  return parseOut(r.content.find((b) => b.type === 'text')?.text);
+}
+
+// OpenAI (Responses API). Modelo: OPENAI_MODEL, senão gpt-6.2-sol (equilíbrio qualidade/custo, dez. 2026);
+// se o modelo deixar de existir, tenta o seguinte da lista.
+const OPENAI_MODELS = () => [...new Set([process.env.OPENAI_MODEL, 'gpt-6.2-sol', 'gpt-5.5'].filter(Boolean))];
+let openai = null;
+export async function extractOpenAI({ mime, data }) {
+  const client = (openai ??= new OpenAI({ timeout: 120_000, maxRetries: 1 }));
+  const url = `data:${mime};base64,${data}`;
+  const doc = mime === 'application/pdf'
+    ? { type: 'input_file', filename: 'contrato.pdf', file_data: url }
+    : { type: 'input_image', image_url: url, detail: 'high' };
+  let r, lastErr;
+  for (const model of OPENAI_MODELS()) {
+    try {
+      r = await client.responses.create({
+        model,
+        instructions: SYSTEM,
+        input: [{ role: 'user', content: [doc, { type: 'input_text', text: 'Extrai os dados deste contrato de arrendamento.' }] }],
+        text: { format: { type: 'json_schema', name: 'contrato', schema: SCHEMA, strict: true } },
+        max_output_tokens: 16000,
+        store: false,
+      });
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (e instanceof OpenAI.NotFoundError || (e instanceof OpenAI.BadRequestError && /model/i.test(e.message))) continue; // modelo retirado ou sem acesso: tenta o seguinte
+      throw e;
+    }
+  }
+  if (!r) throw lastErr;
+  if (r.status === 'incomplete') throw fail('O contrato é demasiado longo para ler automaticamente. Preencha os dados à mão.', 422);
+  const parts = (r.output ?? []).flatMap((o) => (o.type === 'message' ? o.content : []));
+  if (parts.some((c) => c.type === 'refusal')) throw fail('O contrato não pôde ser lido automaticamente. Preencha os dados à mão.', 422);
+  return parseOut(r.output_text);
 }
 
 const isDate = (s) => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d = new Date(`${s}T00:00:00Z`); return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s; };

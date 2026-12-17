@@ -346,12 +346,12 @@ Um ficheiro com as folhas **«Alojamentos»**, **«Funcionários»** e **«Instr
 
 ## Contrato: importar ao criar e ficheiro guardado (17/12/2026)
 
-- **Novo alojamento → «Importar contrato (PDF ou foto)»**: a aplicação lê o contrato com o Claude (`claude-opus-5-5`, API Anthropic, `src/server/contrato.js`) e **sugere** proprietário, aluguer mensal, caução, morada, início e fim do contrato. O **nome do alojamento nunca é sugerido**: escolhe-o sempre quem cria.
+- **Novo alojamento → «Importar contrato (PDF ou foto)»**: a aplicação lê o contrato por IA (`src/server/contrato.js`) e **sugere** proprietário, aluguer mensal, caução, morada, início e fim do contrato. O **nome do alojamento nunca é sugerido**: escolhe-o sempre quem cria.
 - As sugestões ficam **a amarelo** com o excerto do contrato em que se basearam. Cada uma tem de ser **confirmada (✓) ou corrigida** (escrever no campo conta como corrigir); enquanto houver alguma por confirmar, o alojamento não é criado.
 - O **ficheiro fica guardado** com o alojamento (tabela `house_files`, na BD; máx. 3 MB; fotografias reduzidas no browser para JPEG de 2000 px). Nada se apaga: anexar outro fica como versão nova e as anteriores continuam acessíveis. Na ficha (Dados): «Contrato (ficheiro)» e «Anexar / Substituir contrato».
 - Quem vê o alojamento vê o contrato (o diretor também, só consulta); anexar segue as regras de alterar alojamentos. Fica no histórico.
-- **Ligar a leitura automática:** variável `ANTHROPIC_API_KEY` no Vercel (Production). Sem ela, o botão passa a «Anexar contrato» (só guarda o ficheiro, sem sugestões). Limite: 30 leituras por utilizador por hora.
-- RGPD: o contrato (com dados do senhorio) é enviado à Anthropic para ser lido.
+- **Ligar a leitura automática:** no Vercel (Production), `ANTHROPIC_API_KEY` (Claude, `claude-opus-5-5`) ou `OPENAI_API_KEY` (OpenAI, Responses API; modelo `OPENAI_MODEL` ou `gpt-6.2-sol`, com `gpt-5.5` de reserva). Se houver as duas, usa a da Anthropic. **Desde 17/12/2026 está ligada com a OpenAI** (provisório, até haver conta de API na Anthropic). Sem nenhuma, o botão passa a «Anexar contrato» (só guarda o ficheiro, sem sugestões). Limite: 30 leituras por utilizador por hora.
+- RGPD: o contrato (com dados do senhorio) é enviado ao fornecedor (OpenAI ou Anthropic) para ser lido; na OpenAI vai com `store: false`.
 - Rotas: `POST /api/contrato/ler` (sugestões, não grava), `POST /api/houses/:id/contrato` (guarda), `GET /api/ficheiros/:id` (abre).
 
 ## Fica para depois

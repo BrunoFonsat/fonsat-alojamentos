@@ -7,7 +7,7 @@ import path from 'node:path';
 import { openDb } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
 import { upsertUser } from '../src/server/auth.js';
-import { cleanExtraction } from '../src/server/contrato.js';
+import { cleanExtraction, contractReader, extractClaude, extractOpenAI } from '../src/server/contrato.js';
 
 process.env.ALOJ_LOGIN_MAX = '1000';
 const PW = 'Teste-Aloj-2026!';
@@ -100,4 +100,10 @@ test('contrato: valida o que o modelo devolve', () => {
   assert.equal(r.fields.contract_start.value, '2026-12-01');
   assert.equal(r.fields.contract_end, undefined); // fim antes do início: sem sugestão
   assert.equal(cleanExtraction({ contract_start: { value: '2026-02-31', quote: null } }).fields.contract_start, undefined);
+});
+
+test('contrato: fornecedor pela chave configurada (Anthropic primeiro, depois OpenAI)', () => {
+  assert.equal(contractReader({}), null);
+  assert.equal(contractReader({ OPENAI_API_KEY: 'x' }), extractOpenAI);
+  assert.equal(contractReader({ ANTHROPIC_API_KEY: 'x', OPENAI_API_KEY: 'y' }), extractClaude);
 });

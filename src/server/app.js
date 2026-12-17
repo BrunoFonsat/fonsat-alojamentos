@@ -4,7 +4,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASSET_CATS, CONDITIONS, INV_CATS } from './schema.js';
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
-import { extractContract as claudeExtract, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
+import { contractReader, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -59,7 +59,7 @@ async function geocode(address) {
 }
 const dayBefore = (d) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
 
-export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE === 'true' || !!process.env.VERCEL, extractContract = process.env.ANTHROPIC_API_KEY ? claudeExtract : null } = {}) {
+export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE === 'true' || !!process.env.VERCEL, extractContract = contractReader() } = {}) {
   async function requireUser(req) {
     const s = await sessionFrom(db, req);
     if (!s) throw new HttpError(401, 'Sessão terminada. Entre de novo.');

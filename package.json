@@ -15,7 +15,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
     "@libsql/client": "^0.18.0",
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "openai": "^7.77.0"
   },
   "devDependencies": {
     "leaflet": "^1.9.4",
