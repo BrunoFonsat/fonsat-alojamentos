@@ -79,6 +79,8 @@ export async function openDb(target = process.env.ALOJ_DB_URL || process.env.ALO
     const have = (await db.all(`PRAGMA table_info(${t})`)).map((c) => c.name);
     for (const [c, def] of Object.entries(add)) if (!have.includes(c)) await db.run(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
+  // letras dos cartões administrativos gravadas com hífen ou espaços («-A») → «A»
+  try { await db.run("UPDATE fuel_cards SET alias = UPPER(REPLACE(REPLACE(alias, '-', ''), ' ', '')) WHERE alias IS NOT NULL AND (alias LIKE '%-%' OR alias LIKE '% %')"); } catch { /* coluna ainda não existe */ }
   // cartões administrativos importados antes de se separarem pelos 4 últimos dígitos («515798002» → «515798002-0433»)
   const oldAdmin = await db.all("SELECT DISTINCT label FROM fuel_tx WHERE label NOT GLOB '*[^0-9]*' AND length(label) >= 6");
   if (oldAdmin.length) {

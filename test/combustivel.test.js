@@ -161,8 +161,9 @@ test('combustível: cartões administrativos «515798002-» (sem letra no extrat
       { op: 'A1', label: '515798002-', card: '7000000000400433', at: '05/10/2026 10:00:00', litres: 40 },
       { op: 'A2', label: '515798002-', card: '7000000000402827', at: '06/10/2026 10:00:00', litres: 35 },
       { op: 'A3', label: '515798002-', card: '7000000000400433', at: '07/10/2026 10:00:00', litres: 20 },
+      { op: 'A4', label: 'FONSECA77', at: '08/10/2026 10:00:00', litres: 30 },
     ]);
-    assert.equal((await g('POST', '/api/frota/combustivel/importar', { file })).json.added, 3);
+    assert.equal((await g('POST', '/api/frota/combustivel/importar', { file })).json.added, 4);
     const r = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
     const admin = r.json.cards.filter((c) => c.kind === 'administrativo').map((c) => [c.label, c.n]).sort();
     assert.deepEqual(admin, [['515798002-0433', 2], ['515798002-2827', 1], ['515798002-9999', 1]]);
@@ -171,8 +172,22 @@ test('combustível: cartões administrativos «515798002-» (sem letra no extrat
     assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: 'NAOEXISTE', alias: 'B' })).status, 404);
     const r2 = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
     assert.equal(r2.json.cards.find((c) => c.label === '515798002-0433').alias, 'A');
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: '515798002-2827', alias: '515798002 - c' })).status, 200);
+    assert.equal((await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z')).json.cards.find((c) => c.label === '515798002-2827').alias, 'C');
     assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-0433', type: 'frota', plate: '00-AA-00', since: '2026-10-01' })).status, 200);
     const r3 = await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z');
     assert.equal(r3.json.cards.find((c) => c.label === '515798002-0433').current.plate, '00-AA-00');
+    // pessoa: só nos administrativos; carro, pessoa ou os dois
+    const wid = Number((await db.run("INSERT INTO workers(name) VALUES ('Pessoa Fictícia')")).lastInsertRowid);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-2827', type: 'nenhum', since: '2026-10-01', worker_id: wid })).status, 200);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-0433', type: 'frota', plate: '00-AA-00', since: '2026-10-06', worker_id: wid })).status, 200);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-9999', type: 'nenhum', since: '2026-10-01', worker_id: 999999 })).status, 422);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: 'FONSECA77', type: 'nenhum', since: '2026-10-01', worker_id: wid })).status, 422);
+    const r4 = (await g('GET', '/api/frota/combustivel?from=2026-10-01T00:00:00.000Z&to=2026-11-01T00:00:00.000Z')).json;
+    const a2 = r4.rows.find((r) => r.label === '515798002-2827');
+    assert.equal(a2.status, 'so_pessoa'); assert.equal(a2.person, 'Pessoa Fictícia'); assert.equal(a2.plate, null);
+    const a3 = r4.rows.filter((r) => r.label === '515798002-0433');
+    assert.deepEqual(a3.map((r) => [r.plate, r.person]), [['00-AA-00', null], ['00-AA-00', 'Pessoa Fictícia']]); // 05/10 antes da pessoa, 07/10 depois
+    assert.equal(r4.cards.find((c) => c.label === '515798002-0433').current.person, 'Pessoa Fictícia');
   } finally { server.close(); }
 });

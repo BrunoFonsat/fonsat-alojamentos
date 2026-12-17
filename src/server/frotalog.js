@@ -4,7 +4,7 @@
 // Os registos anteriores a este histórico são reconstruídos uma vez a partir do que já estava
 // guardado com data e utilizador (ficam marcados como «reconstruído»: só se conhece o último estado).
 import { alertConfig, ALERT_TYPES } from './alertas.js';
-import { cardKey } from './combustivel.js';
+import { cardKey, cardAlias } from './combustivel.js';
 
 const LINK_TXT = { frota: 'viatura da frota', funcionario: 'viatura de funcionário', alugado: 'viatura alugada', nenhum: 'sem viatura' };
 const FUEL_TXT = { gasoleo: 'gasóleo', gasolina: 'gasolina', eletrico: 'elétrico' };
@@ -13,7 +13,7 @@ export const LOG_KINDS = { cartao: 'Cartões', combustivel: 'Combustível das vi
 const who = (u) => u.name ?? u.email ?? '';
 const card = (label, alias) => { const m = /^(\d{6,})-(\d{4})$/.exec(label ?? ''); return m ? (alias ? `${m[1]}${alias}` : `${m[1]} (…${m[2]})`) : label; };
 const dmy = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
-const linkTxt = (l) => `${LINK_TXT[l.type] ?? l.type}${l.plate ? ` ${l.plate}` : ''}`;
+const linkTxt = (l) => { const car = l.type === 'nenhum' ? '' : `${LINK_TXT[l.type] ?? l.type}${l.plate ? ` ${l.plate}` : ''}`; return l.person ? (car ? `${car} e a ${l.person}` : l.person) : car || LINK_TXT.nenhum; };
 const PARAM_TXT = { kmh: (v) => `${v} km/h`, pct: (v) => `${v}% acima do limite`, minKm: (v) => `mín. ${v} km`, h: (v) => `${v} h`, n: (v) => `${v} viagens`,
   from: (v) => `das ${v}`, to: (v) => `às ${v}`, weekend: (v) => (Number(v) ? 'inclui fim de semana' : 'sem fim de semana'),
   overPct: (v) => `litros a mais ${v}%`, matchH: (v) => `janela ${v} h`, sensorPct: (v) => `deteção mín. ${v}%` };
@@ -30,8 +30,13 @@ export async function fleetBefore(db, path, b) {
   if (path === '/api/frota/alertas/config') return (await alertConfig(db))[String(b?.key ?? '')] ?? null;
   if (path === '/api/frota/km/regras' && b?.id) return db.get('SELECT * FROM fleet_km_rules WHERE id=?', [Number(b.id)]);
   if (path === '/api/frota/km/regras/apagar') return db.get('SELECT * FROM fleet_km_rules WHERE id=?', [Number(b?.id)]);
-  if (path === '/api/frota/combustivel/cartao/apagar') return db.get('SELECT l.*, c.alias FROM fuel_card_links l LEFT JOIN fuel_cards c ON c.label=l.label WHERE l.id=?', [Number(b?.id)]);
-  if (path === '/api/frota/combustivel/cartao' || path === '/api/frota/combustivel/cartao/nome') return db.get('SELECT alias FROM fuel_cards WHERE label=?', [cardKey(b?.label)]);
+  if (path === '/api/frota/combustivel/cartao/apagar') return db.get('SELECT l.*, c.alias, w.name AS person FROM fuel_card_links l LEFT JOIN fuel_cards c ON c.label=l.label LEFT JOIN workers w ON w.id=l.worker_id WHERE l.id=?', [Number(b?.id)]);
+  if (path === '/api/frota/combustivel/cartao/nome') return db.get('SELECT alias FROM fuel_cards WHERE label=?', [cardKey(b?.label)]);
+  if (path === '/api/frota/combustivel/cartao') {
+    const label = cardKey(b?.label), c = await db.get('SELECT alias FROM fuel_cards WHERE label=?', [label]);
+    const same = await db.get('SELECT type, plate, worker_id FROM fuel_card_links WHERE label=? AND since=?', [label, String(b?.since ?? '')]);
+    return { alias: c?.alias ?? null, same };
+  }
   if (path === '/api/frota/combustivel/tipos') return new Map((await db.all('SELECT plate, fuel FROM fleet_vehicle_fuel')).map((r) => [r.plate, r.fuel]));
   return null;
 }
@@ -67,14 +72,17 @@ export async function logFleet(db, u, path, b, r, before) {
   }
   if (path === '/api/frota/combustivel/cartao') {
     const label = cardKey(b.label), plate = String(b.plate ?? '').trim().toUpperCase();
-    return add(db, { user, kind: 'cartao', card: label, plate, summary: `Cartão ${card(label, before?.alias)} associado a ${linkTxt({ type: b.type, plate })} desde ${dmy(b.since)}` });
+    const s = before?.same, wid = b?.worker_id ? Number(b.worker_id) : null;
+    if (s && s.type === b.type && s.plate === plate && (s.worker_id ?? null) === wid) return; // gravou a mesma associação: nada mudou
+    const person = b?.worker_id ? (await db.get('SELECT name FROM workers WHERE id=?', [Number(b.worker_id)]))?.name : null;
+    return add(db, { user, kind: 'cartao', card: label, plate, summary: `Cartão ${card(label, before?.alias)} associado a ${linkTxt({ type: b.type, plate, person })} desde ${dmy(b.since)}` });
   }
   if (path === '/api/frota/combustivel/cartao/apagar') {
     if (!before) return;
     return add(db, { user, kind: 'cartao', card: before.label, plate: before.plate, summary: `Associação apagada: cartão ${card(before.label, before.alias)} → ${linkTxt(before)} desde ${dmy(before.since)}` });
   }
   if (path === '/api/frota/combustivel/cartao/nome') {
-    const label = String(b.label), alias = String(b?.alias ?? '').trim().toUpperCase().slice(0, 12);
+    const label = String(b.label), alias = cardAlias(b?.alias);
     if ((before?.alias ?? '') === alias) return;
     const m = /^(\d{6,})-(\d{4})$/.exec(label);
     return add(db, { user, kind: 'cartao', card: label, summary: `Cartão ${m ? `${m[1]} (…${m[2]})` : label}: letra ${before?.alias ? `«${before.alias}» → ` : ''}${alias ? `«${alias}»` : 'apagada'}` });
@@ -96,7 +104,7 @@ async function rebuild(db) {
   const claim = await db.run("INSERT OR IGNORE INTO settings(key, value) VALUES ('fleet_log_rebuilt', ?)", [new Date().toISOString()]);
   if (!claim.changes) return;
   const alias = new Map((await db.all('SELECT label, alias FROM fuel_cards')).map((c) => [c.label, c.alias]));
-  for (const l of await db.all('SELECT * FROM fuel_card_links ORDER BY at'))
+  for (const l of await db.all('SELECT l.*, w.name AS person FROM fuel_card_links l LEFT JOIN workers w ON w.id=l.worker_id ORDER BY l.at'))
     await add(db, { at: l.at, user: l.by_user, kind: 'cartao', card: l.label, plate: l.plate, rebuilt: 1, summary: `Cartão ${card(l.label, alias.get(l.label))} associado a ${linkTxt(l)} desde ${dmy(l.since)}` });
   for (const g of await db.all("SELECT imported_at, imported_by, file, COUNT(*) n, MIN(at) f, MAX(at) t FROM fuel_tx GROUP BY imported_at, imported_by, file ORDER BY imported_at"))
     await add(db, { at: g.imported_at, user: g.imported_by, kind: 'extrato', rebuilt: 1, summary: `Extrato importado${g.file ? ` «${g.file}»` : ''}: ${g.n} transações (${dmy(g.f)} a ${dmy(g.t)})` });

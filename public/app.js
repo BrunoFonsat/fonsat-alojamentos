@@ -1284,6 +1284,8 @@ const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], 
   ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Sem cartão', 'card'],
   ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock']];
 const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
+/** Chave de cache do período: em «últimos N dias» o fim é «agora» (muda a cada desenho), por isso conta só o início. */
+const fvKey = (from, to) => `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
 const fvSec = (route) => { const s = route.split('/')[1] || 'painel'; return FV_SECS.some(([k]) => k === s) && (s !== 'historico' || isMaster()) ? s : 'painel'; };
 const fvGo = (sec) => { location.hash = `#/rastreioviaturas/${sec}`; };
 /** Abre a rota de uma viatura (secção Rotas) — de qualquer secção. */
@@ -1404,7 +1406,7 @@ function viewFleetPage(sec) {
     fvBadges();
     // contadores da lateral: quilometragem e combustível em segundo plano
     if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; fvBadges(); } }).catch(() => {});
-    const fk = `${+from}|${+to}`;
+    const fk = fvKey(from, to);
     if (fuCache?.key !== fk) fuelFetch(from, to).then((f) => { if (!fuCache || fuCache.key !== fk) fuCache = { key: fk, data: f }; fvBadges(); }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) { const again = () => { if (!page.isConnected) return; if (editing(page)) { setTimeout(again, 20000); return; } fvCache = null; load(); }; setTimeout(again, 20000); }
@@ -1570,7 +1572,7 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
 }
 /** Contagens dos alertas ligados (pede quilometragem e combustível se ainda não estiverem em memória). */
 async function fvAlertSummary(d, stopped, from, to) {
-  const fk = `${+from}|${+to}`;
+  const fk = fvKey(from, to);
   const [k, f] = await Promise.all([
     kmCache && !kmCache.data.tripsPending ? kmCache.data : api('GET', '/api/frota/km').then((x) => { if (!x.tripsPending) kmCache = { at: Date.now(), data: x }; return x; }).catch(() => null),
     fuCache?.key === fk ? fuCache.data : fuelFetch(from, to).then((x) => { fuCache = { key: fk, data: x }; return x; }).catch(() => null)]);
@@ -1681,7 +1683,7 @@ const FU_REASON = {
   acima_deposito: 'Mais litros do que cabem no depósito',
   combustivel_errado: 'Combustível diferente do habitual',
 };
-const FU_STATUS = { ok: ['', 'confere'], alerta: ['bad', 'alerta'], pequeno: ['', 'pequeno (< 8 L)'], sem_cartrack: ['s', 'sem Cartrack'], por_associar: ['warn', 'por associar'], sem_carro: ['s', 'sem carro'], adblue: ['s', 'AdBlue'], sensor: ['warn', 'centralina não deteta'] };
+const FU_STATUS = { ok: ['', 'confere'], alerta: ['bad', 'alerta'], pequeno: ['', 'pequeno (< 8 L)'], sem_cartrack: ['s', 'sem Cartrack'], por_associar: ['warn', 'por associar'], sem_carro: ['s', 'sem carro'], so_pessoa: ['s', 'só pessoa'], adblue: ['s', 'AdBlue'], sensor: ['warn', 'centralina não deteta'] };
 const FU_KIND = { matricula: 'Com matrícula', generico: 'Genérico', administrativo: 'Administrativo' };
 const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina', eletrico: 'elétrico' };
 const FU_TYPE = { gasoleo: 'Gasóleo', gasolina: 'Gasolina', eletrico: 'Elétrico' };
@@ -1700,7 +1702,7 @@ async function fuelFetch(from, to) {
 const fileToB64 = (f) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => ko(new Error('Não foi possível ler o ficheiro.')); r.readAsDataURL(f); });
 
 function fuelPane(pane, from, to, openRoute) {
-  const key = `${+from}|${+to}`;
+  const key = fvKey(from, to);
   const box = h('div', h('p', { class: 'muted' }, 'A carregar o combustível…'));
   const msg = h('div', { 'aria-live': 'polite' });
   const file = h('input', { type: 'file', hidden: true, accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Ficheiro do extrato Cepsa', onchange: () => go.click() });
@@ -1718,14 +1720,15 @@ function fuelPane(pane, from, to, openRoute) {
   pane.append(file, msg, box);
   fuelPane.importBtn = go;
 
-  const load = async () => {
+  const load = async (fresh = false) => {
     await null; // com cache a resposta é imediata: esperar que a secção já esteja na página
     let d;
-    try { d = fuCache?.key === key ? fuCache.data : await fuelFetch(from, to); fuCache = { key, data: d }; }
+    // fresh: atualização em segundo plano (cópia da Cartrack a decorrer) — a cache antiga continua a servir quem mudar de separador
+    try { d = !fresh && fuCache?.key === key ? fuCache.data : await fuelFetch(from, to); fuCache = { key, data: d }; }
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
     box.replaceChildren(fuelBody(d, () => { fuCache = null; load(); }, openRoute));
-    if (d.fills.pending && !d.fills.error) { const again = () => { if (!box.isConnected) return; if (editing(box)) { setTimeout(again, 20000); return; } fuCache = null; load(); }; setTimeout(again, 20000); }
+    if (d.fills.pending && !d.fills.error) { const again = () => { if (!box.isConnected) return; if (editing(box)) { setTimeout(again, 20000); return; } load(true); }; setTimeout(again, 20000); }
   };
   load();
 }
@@ -1743,18 +1746,21 @@ function fuelBody(d, reload, openRoute) {
   const pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
-  const aliasOf = new Map(d.cards.filter((c) => c.alias).map((c) => [c.label, c.alias]));
+  const aliasOf = new Map(d.cards.filter((c) => c.alias).map((c) => [c.label, c.alias.replace(/[^A-Z0-9]/gi, '')]));
   // administrativos: o extrato só traz «515798002-»; mostra «515798002A» quando a letra está definida, senão «515798002 · …0433»
   const cardName = (label) => { const al = aliasOf.get(label), m = /^(\d{6,})-(\d{4})$/.exec(label); return m ? (al ? `${m[1]}${al}` : `${m[1]} · …${m[2]}`) : al ? `${label} (${al})` : label; };
   const cardCell = (r) => h('td', h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
-  const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : h('span', { class: 'muted' }, '—'),
+  const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : r.person ? h('b', r.person) : h('span', { class: 'muted' }, '—'),
+    r.plate && r.person ? h('div', { class: 'small' }, r.person) : null,
     r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `depósito ${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);
   const litresCells = (r) => [h('td', { class: 'n' }, num(r.litres, 1), r.tank ? h('div', { class: `small ${r.litres > r.tank * 1.05 ? 'fvbad' : 'muted'}` }, `${Math.round((r.litres / r.tank) * 100)}% do depósito`) : null), h('td', { class: 'n' }, r.detected == null ? h('span', { class: 'muted' }, '—') : num(r.detected, 1), r.detectedAt ? h('div', { class: 'muted small' }, hhmm(r.detectedAt)) : null)];
   const routeBtn = (r) => (r.plate && r.model ? h('button', { class: 'btn sm', type: 'button', title: 'Rota da viatura nesse dia', onclick: () => openRoute(r.plate, isoDay(new Date(r.at))) }, 'Rota') : null);
   const stChip = (r) => { const [c, l] = FU_STATUS[r.status] ?? ['', r.status]; return chip(c, l); };
 
   // formulário de associação (cartão → viatura desde uma data)
+  const linkText = (l) => [l.type !== 'nenhum' || !l.person ? `${d.linkTypes[l.type]}${l.plate ? ` ${l.plate}` : ''}` : null, l.person].filter(Boolean).join(' + ');
   const linkForm = (label, preset = {}) => {
+    const isAdmin = d.cards.find((c) => c.label === label)?.kind === 'administrativo';
     const type = h('select', { 'aria-label': 'Tipo' }, Object.entries(d.linkTypes).map(([k, l]) => h('option', { value: k, selected: (preset.type ?? 'frota') === k }, l)));
     // viatura da frota: escolher da lista da Cartrack; funcionário/alugado: matrícula escrita à mão
     const inFleet = d.fleet.some((v) => v.plate === preset.plate);
@@ -1771,16 +1777,27 @@ function fuelBody(d, reload, openRoute) {
     const typed = h('input', { type: 'text', value: inFleet ? '' : preset.plate ?? '', placeholder: 'Matrícula', 'aria-label': 'Matrícula', style: 'width:130px' });
     const plate = { get value() { return type.value === 'frota' ? pick.value : typed.value; } };
     const since = h('input', { type: 'date', value: preset.since ?? isoDay(new Date()), 'aria-label': 'Desde' });
+    // cartões administrativos: pessoa (lista de funcionários), além ou em vez do carro
+    const people = isAdmin ? D.workers.slice().sort((x, y) => (isActiveW(y) - isActiveW(x)) || x.name.localeCompare(y.name, 'pt')) : [];
+    const person = h('select', { 'aria-label': 'Pessoa', style: 'max-width:240px' });
+    const fillPerson = (q = '') => {
+      const k = plain(q), cur = person.value || String(preset.workerId ?? '');
+      const list = people.filter((w) => !k || plain(w.name).includes(k));
+      person.replaceChildren(h('option', { value: '' }, k ? `${list.length} pessoa(s)…` : 'Sem pessoa'),
+        ...list.slice(0, 200).map((w) => h('option', { value: w.id, selected: String(w.id) === cur || (list.length === 1 && !!k) }, `${w.name}${isActiveW(w) ? '' : ' (inativo)'}`)));
+    };
+    if (isAdmin) fillPerson();
+    const findP = h('input', { type: 'search', placeholder: 'Pesquisar pessoa', 'aria-label': 'Pesquisar pessoa', style: 'width:170px', oninput: (e) => fillPerson(e.target.value) });
     const out = h('span', { class: 'small', 'aria-live': 'polite' });
     const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
       if (type.value === 'frota' && !pick.value) { out.textContent = 'Escolha a viatura.'; return; }
       save.disabled = true;
-      try { await api('POST', '/api/frota/combustivel/cartao', { label, type: type.value, plate: plate.value, since: since.value }); reload(); }
+      try { await api('POST', '/api/frota/combustivel/cartao', { label, type: type.value, plate: plate.value, since: since.value, ...(isAdmin && person.value ? { worker_id: Number(person.value) } : {}) }); reload(); }
       catch (e) { out.textContent = e.message; save.disabled = false; }
     } }, 'Guardar');
     const sync = () => { pick.hidden = find.hidden = type.value !== 'frota'; typed.hidden = type.value === 'frota' || type.value === 'nenhum'; };
     type.onchange = sync; sync();
-    return h('span', { class: 'fuform' }, type, find, pick, typed, h('span', { class: 'small muted' }, 'desde'), since, save, out);
+    return h('span', { class: 'fuform' }, type, find, pick, typed, isAdmin ? [h('span', { class: 'small muted' }, 'pessoa'), findP, person] : null, h('span', { class: 'small muted' }, 'desde'), since, save, out);
   };
 
   if (mem.fuTab === 'alertas') {
@@ -1817,10 +1834,10 @@ function fuelBody(d, reload, openRoute) {
       table(['Cartão', 'Tipo', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, { t: 'Alertas', n: true }, ''], d.cards.map((c) => {
         const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 8 },
           c.kind === 'matricula' ? h('span', { class: 'small muted' }, 'Cartão com a matrícula do carro: associação automática.') : [linkForm(c.label),
-            c.links.length ? h('ul', { class: 'small fuhist' }, c.links.slice().reverse().map((l) => h('li', `desde ${dateLabel(l.since)}: ${d.linkTypes[l.type]}${l.plate ? ` ${l.plate}` : ''} `, h('span', { class: 'muted' }, `(${l.by})`), ' ',
+            c.links.length ? h('ul', { class: 'small fuhist' }, c.links.slice().reverse().map((l) => h('li', `desde ${dateLabel(l.since)}: ${linkText(l)} `, h('span', { class: 'muted' }, `(${l.by})`), ' ',
               h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${c.label} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null]));
         return [h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
-          h('td', c.kind === 'matricula' ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || d.linkTypes[c.current.type]), ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
+          h('td', c.kind === 'matricula' ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || c.current.person || d.linkTypes[c.current.type]), c.current.plate && c.current.person ? h('span', ` + ${c.current.person}`) : null, ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
           td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true), h('td', { class: 'n' }, c.alerts ? chip('bad', String(c.alerts)) : '0'),
           h('td', c.kind === 'matricula' ? null : h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar'))), more];
       }).flat()));
@@ -1835,9 +1852,15 @@ function fuelBody(d, reload, openRoute) {
       const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api('POST', '/api/frota/combustivel/cartao/nome', { label: c.label, alias: inp.value }); reload(); } catch (e) { out.textContent = e.message; out.className = 'small bad-t'; } } }, 'Guardar');
       const m = /^(\d{6,})-(\d{4})$/.exec(c.label);
       return h('tr', h('td', h('b', cardName(c.label))), td(m ? `…${m[2]}` : c.label), h('td', h('span', { class: 'fuform' }, inp, save, out)),
-        td(c.current ? `${d.linkTypes[c.current.type]}${c.current.plate ? ` ${c.current.plate}` : ''}` : '—'), td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true));
+        td(c.current ? linkText(c.current) : '—'), td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true));
     };
-    add(h('p', { class: 'muted small' }, 'Cartões administrativos (515798002A, 002B…). O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos do número. Indique a letra de cada um (uma vez). Se tiverem carro fixo, associe-o em «Cartões» e entram também nos alertas.'),
+    add(h('p', { class: 'muted small' }, 'Cartões administrativos (515798002A, 002B…). O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos do número. Indique a letra de cada um (uma vez). Em «Cartões › Alterar» associe cada cartão a um carro, a uma pessoa ou aos dois: com carro, os abastecimentos são cruzados com a Cartrack; só com pessoa, aparecem no resumo por pessoa.'),
+      (() => { // abastecimentos dos administrativos por pessoa e mês (quando a associação tem pessoa)
+        const by = new Map();
+        for (const r of rows.filter((x) => x.person)) { const k = `${r.person}|${r.at.slice(0, 7)}`; const e = by.get(k) ?? { person: r.person, month: r.at.slice(0, 7), n: 0, l: 0, eur: 0, cards: new Set() }; e.n++; e.l += r.litres; e.eur += r.amount; e.cards.add(cardName(r.label)); by.set(k, e); }
+        return by.size ? h('div', { class: 'panel' }, h('h3', 'Por pessoa'), table(['Pessoa', 'Mês', 'Cartões', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }],
+          [...by.values()].sort((x, y) => x.person.localeCompare(y.person, 'pt') || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', e.person)), td(monthLabel(e.month)), td([...e.cards].join(', ')), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null;
+      })(),
       admin.length ? table(['Cartão', 'Fim do n.º', 'Letra', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], admin.map(letterRow)) : null,
       admin.length ? null : h('p', { class: 'muted' }, 'Ainda não apareceram cartões administrativos nos extratos importados.'),
       byMonth.size ? table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((a, b) => a.label.localeCompare(b.label) || b.month.localeCompare(a.month)).map((e) => h('tr', h('td', h('b', cardName(e.label))), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : null,

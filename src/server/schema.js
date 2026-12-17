@@ -129,7 +129,7 @@ export const CONDITIONS = ['Novo', 'Bom', 'Razoável', 'Mau', 'Avariado'];
 export const INV_CATS = ['Obras e remodelações', 'Pintura', 'Reparações', 'Melhorias nas instalações', 'Outros investimentos'];
 
 /** Colunas acrescentadas depois da primeira versão (BDs já criadas recebem-nas com ALTER TABLE). */
-export const ADDED_COLUMNS = { fuel_cards: { alias: 'TEXT' }, checkins: { decision: 'TEXT' }, stays: { room_id: 'INTEGER REFERENCES rooms(id)' }, workers: { profession: "TEXT NOT NULL DEFAULT ''", own_housing: 'INTEGER NOT NULL DEFAULT 0', language: "TEXT NOT NULL DEFAULT ''", active: 'INTEGER NOT NULL DEFAULT 1' }, houses: {
+export const ADDED_COLUMNS = { fuel_cards: { alias: 'TEXT' }, fuel_card_links: { worker_id: 'INTEGER' }, checkins: { decision: 'TEXT' }, stays: { room_id: 'INTEGER REFERENCES rooms(id)' }, workers: { profession: "TEXT NOT NULL DEFAULT ''", own_housing: 'INTEGER NOT NULL DEFAULT 0', language: "TEXT NOT NULL DEFAULT ''", active: 'INTEGER NOT NULL DEFAULT 1' }, houses: {
   lat: 'REAL', lng: 'REAL', geo_source: 'TEXT',
   code: "TEXT NOT NULL DEFAULT ''",                // código interno (ex.: AS-001)
   rent_due_day: 'INTEGER',                         // dia do mês em que vence a renda

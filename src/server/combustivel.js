@@ -24,6 +24,8 @@ export const cardKind = (label) => (/^FONSECA\d+$/.test(plateKey(label)) ? 'gene
 /** Cartão administrativo sem letra no extrato («515798002-»): cada cartão distingue-se pelos 4 últimos dígitos do número. */
 /** Rótulo de cartão vindo do navegador: os administrativos mantêm o hífen («515798002-0433»). */
 export const cardKey = (t) => { const s = String(t ?? '').trim().toUpperCase(); return /^\d{6,}-\d{4}$/.test(s) ? s : plateKey(s); };
+/** Letra de um cartão administrativo: aceita «A», «-A», «515798002-A» ou «515798002 - A» → «A». */
+export const cardAlias = (v) => String(v ?? '').toUpperCase().replace(/^\s*\d{6,}/, '').replace(/[^A-Z0-9]/g, '').slice(0, 12);
 export const adminLabel = (label, last4) => (/^\d{6,}$/.test(label) && last4 ? `${label}-${last4}` : label);
 /** Produto → tipo: gasóleo, gasolina ou AdBlue (este não conta para litros nem alertas). */
 export const fuelOf = (p) => { const s = String(p ?? '').toUpperCase(); return /ECOBLUE|ADBLUE/.test(s) ? 'adblue' : /DIESEL|GASOLEO|GASÓLEO|GASOIL/.test(s) ? 'gasoleo' : /GASOLINA|OPTIMA 9|SIN PLOMO|95|98/.test(s) ? 'gasolina' : 'outro'; };
@@ -116,13 +118,19 @@ export async function linkCard(db, user, body) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw fail(422, 'Indique a data desde quando.');
   if ((type === 'frota' || type === 'funcionario' || type === 'alugado') && !plate) throw fail(422, 'Indique a matrícula.');
   if (plate.length > 20) throw fail(422, 'Matrícula inválida.');
+  // pessoa (só cartões administrativos): carro, pessoa ou os dois
+  const workerId = body?.worker_id == null || body.worker_id === '' ? null : Number(body.worker_id);
+  if (workerId != null) {
+    if ((await db.get('SELECT kind FROM fuel_cards WHERE label=?', [label]))?.kind !== 'administrativo') throw fail(422, 'Só os cartões administrativos podem ser associados a uma pessoa.');
+    if (!Number.isInteger(workerId) || !(await db.get('SELECT 1 FROM workers WHERE id=?', [workerId]))) throw fail(422, 'Pessoa não encontrada na lista de funcionários.');
+  }
   await db.run('DELETE FROM fuel_card_links WHERE label=? AND since=?', [label, since]); // mesma data: substitui
-  await db.run('INSERT INTO fuel_card_links(label, since, type, plate, by_user, at) VALUES (?,?,?,?,?,?)', [label, since, type, plate, user.name ?? user.email, new Date().toISOString()]);
+  await db.run('INSERT INTO fuel_card_links(label, since, type, plate, worker_id, by_user, at) VALUES (?,?,?,?,?,?,?)', [label, since, type, plate, workerId, user.name ?? user.email, new Date().toISOString()]);
   return { ok: true };
 }
 /** Letra ou nome curto de um cartão administrativo (o extrato só traz «515798002-»). Vazio apaga. */
 export async function nameCard(db, body) {
-  const label = String(body?.label ?? ''), alias = String(body?.alias ?? '').trim().toUpperCase().slice(0, 12);
+  const label = String(body?.label ?? ''), alias = cardAlias(body?.alias);
   if (!label || !(await db.get('SELECT 1 FROM fuel_cards WHERE label=?', [label]))) throw fail(404, 'Cartão desconhecido.');
   if (alias && (await db.get('SELECT label FROM fuel_cards WHERE alias=? AND label<>?', [alias, label]))) throw fail(409, `A letra «${alias}» já está noutro cartão.`);
   await db.run('UPDATE fuel_cards SET alias=? WHERE label=?', [alias || null, label]);
@@ -201,7 +209,7 @@ export async function fuelReport(db, q) {
   const fillState = fleet.length ? await ensureFillsFor(db, new Date(+from - DAY), new Date(Math.min(Date.now(), +to + DAY))) : { pending: 0 };
   const tx = await db.all('SELECT * FROM fuel_tx WHERE at >= ? AND at < ? ORDER BY at', [fromI, toI]);
   const cards = await db.all('SELECT * FROM fuel_cards ORDER BY label');
-  const links = await db.all('SELECT * FROM fuel_card_links ORDER BY label, since');
+  const links = await db.all('SELECT l.*, w.name AS person FROM fuel_card_links l LEFT JOIN workers w ON w.id = l.worker_id ORDER BY l.label, l.since');
   const fills = await db.all('SELECT plate, at, litres FROM fleet_fills WHERE at >= ? AND at < ? ORDER BY at', [new Date(+from - DAY).toISOString(), new Date(+to + DAY).toISOString()]);
   const fillsBy = new Map();
   for (const f of fills) { const k = plateKey(f.plate); if (!fillsBy.has(k)) fillsBy.set(k, []); fillsBy.get(k).push({ ...f, t: +new Date(f.at), used: false }); }
@@ -235,10 +243,10 @@ export async function fuelReport(db, q) {
     const row = { label: g.label, kind, at: g.at, place: String(g.rows[0].place ?? '').replace(/\s+null$/i, ''), country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
       adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
       km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
-      linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
+      linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, person: link?.person ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
       model: v?.model ?? '', tank: v?.tank ?? null, fuelType: plate ? habitual(plate) : null, detected: null, detectedAt: null, status: 'ok', reasons: [] };
     if (!litres) { row.status = 'adblue'; out.push(row); continue; }
-    if (!plate) { row.status = kind === 'matricula' ? 'sem_cartrack' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
+    if (!plate) { row.status = kind === 'matricula' ? 'sem_cartrack' : link?.person ? 'so_pessoa' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
     if (!v) { row.status = 'sem_cartrack'; out.push(row); continue; }
     // abastecimento da centralina mais próximo (±3 h), cada um usado uma vez
     const t = +new Date(g.at), c = (fillsBy.get(plate) ?? []).filter((f) => !f.used && Math.abs(f.t - t) <= MATCH_H * 36e5).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
@@ -290,7 +298,7 @@ export async function fuelReport(db, q) {
 
   const cardRows = cards.map((c) => {
     const mine = out.filter((r) => r.label === c.label);
-    const hist = (linksBy.get(c.label) ?? []).map((l) => ({ id: l.id, since: l.since, type: l.type, plate: l.plate, by: l.by_user }));
+    const hist = (linksBy.get(c.label) ?? []).map((l) => ({ id: l.id, since: l.since, type: l.type, plate: l.plate, workerId: l.worker_id ?? null, person: l.person ?? null, by: l.by_user }));
     return { label: c.label, alias: c.alias ?? null, kind: c.kind, links: hist, current: hist.at(-1) ?? null, n: mine.length, litres: Math.round(mine.reduce((s, r) => s + r.litres, 0) * 10) / 10, amount: Math.round(mine.reduce((s, r) => s + r.amount, 0) * 100) / 100,
       alerts: mine.filter((r) => r.status === 'alerta').length };
   });

@@ -34,6 +34,8 @@ test('histórico da frota: só o master vê; regista alterações com antes → 
     assert.equal((await g('POST', '/api/frota/combustivel/cartao/nome', { label: '515798002-0433', alias: 'B' })).status, 200);
     assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-0433', type: 'funcionario', plate: '11-BB-11', since: '2026-12-01' })).status, 200);
     assert.equal((await g('POST', '/api/frota/combustivel/tipos', { plate: '00-AA-00', fuel: 'gasoleo' })).status, 200);
+    const wid = Number((await db.run("INSERT INTO workers(name) VALUES ('Pessoa Fictícia')")).lastInsertRowid);
+    assert.equal((await g('POST', '/api/frota/combustivel/cartao', { label: '515798002-0433', type: 'frota', plate: '22-CC-22', since: '2026-12-10', worker_id: wid })).status, 200);
     assert.equal((await g('POST', '/api/frota/km/regras', { km: 3000, days: 30 })).status, 200);
     assert.equal((await g('POST', '/api/frota/km/regras', { km: 'x', days: 30 })).status, 422); // falhou: não regista
 
@@ -44,6 +46,7 @@ test('histórico da frota: só o master vê; regista alterações com antes → 
     assert.ok(txt.includes('Cartão 515798002 (…0433): letra «B»'));
     assert.ok(txt.includes('Cartão 515798002B associado a viatura de funcionário 11-BB-11 desde 01/12/2026'));
     assert.ok(txt.includes('Combustível de 00-AA-00: gasóleo'));
+    assert.ok(txt.includes('Cartão 515798002B associado a viatura da frota 22-CC-22 e a Pessoa Fictícia desde 10/12/2026'), txt.join('\n'));
     assert.ok(txt.includes('Regra de km criada: 3000 km em 30 dias'));
     assert.equal(h.rows.filter((r) => !r.rebuilt).every((r) => r.user_name === 'gestor'), true);
     const old = h.rows.find((r) => r.rebuilt);
