@@ -1594,7 +1594,7 @@ function fleetBody(d, from, to, sec) {
       h('p', { class: 'muted small' }, 'Viagens em que o motorista não passou o identificador da Cartrack (o cartão de motorista, que não é o cartão de combustível): não se sabe quem conduzia (problema em caso de multa). Abra a viatura para ver cada viagem e a rota.'),
       NC.trips.length < NC.total ? alert('warn', `Mostram-se as ${NC.trips.length} viagens mais recentes de ${NC.total}. Escolha um período mais curto para ver todas.`) : null,
       list.length ? h('div', { class: 'fvgroups' }, list.map((g, gi) => h('details', { class: 'panel fold', open: list.length === 1 || (gi === 0 && !!q) },
-        h('summary', h('span', h('b', g.p), ' ', h('span', { class: 'muted small' }, veh(g.p).model || ''), ' ', chip('bad', `${g.trips.length} viage${g.trips.length === 1 ? 'm' : 'ns'}`), ' ', h('span', { class: 'muted small' }, `${num(g.km, 0)} km`))),
+        h('summary', { class: 'fvgsum' }, h('b', g.p), h('span', { class: 'muted small fvcol-sub' }, veh(g.p).model || ''), h('span', { class: 'fvcol-n' }, chip('bad', `${g.trips.length} viage${g.trips.length === 1 ? 'm' : 'ns'}`)), h('span', { class: 'muted small fvcol-km' }, `${num(g.km, 0)} km`)),
         table(['Início', 'Fim', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'De → Para', ''], g.trips.map((t) => h('tr',
           td(fleetWhen(new Date(t.start))), td(t.end ? hhmm(t.end) : '—'), td(num(t.km, 1), true),
           h('td', { class: `n${speedCls(t.max)}` }, t.max == null ? '—' : `${t.max} km/h`),
@@ -1746,7 +1746,7 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
     if (!box.isConnected) return;
     const k = kmCache?.data, f = fuCache?.data, counts = fvAlertCounts(d, k, f);
     const sec = (c, content) => h('details', { class: 'panel fold fvalert' }, // recolhido por defeito; abre ao clicar
-      h('summary', h('span', h('b', c.label), ' ', chip(c.n ? 'bad' : '', String(c.n ?? '—')), ' ', h('span', { class: 'small muted' }, c.sub)), h('a', { class: 'small', href: `#/rastreioviaturas/${c.sec}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
+      h('summary', h('b', c.label), h('span', { class: 'fvcol-n' }, chip(c.n ? 'bad' : '', String(c.n ?? '—'))), h('span', { class: 'small muted fvcol-sub' }, c.sub), h('a', { class: 'small', href: `#/rastreioviaturas/${c.sec}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
     const veh = (v) => h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || ''));
     const vtable = (cols, list, cells) => (list?.length ? table(['Viatura', ...cols], list.slice(0, 30).map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, veh(v), ...cells(v)))) : h('p', { class: 'muted small' }, 'Nenhuma.'));
     const content = {
@@ -2065,9 +2065,9 @@ function fuelBody(d, reload, openRoute) {
   const aliasOf = new Map(d.cards.filter((c) => c.alias).map((c) => [c.label, c.alias.replace(/[^A-Z0-9]/gi, '')]));
   // administrativos: o extrato só traz «515798002-»; mostra «515798002A» quando a letra está definida, senão «515798002 · …0433»
   const cardName = (label) => { const al = aliasOf.get(label), m = /^(\d{6,})-(\d{4})$/.exec(label); return m ? (al ? `${m[1]}${al}` : `${m[1]} · …${m[2]}`) : al ? `${label} (${al})` : label; };
-  const cardCell = (r) => h('td', h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
+  const cardCell = (r) => h('td', h('b', cardName(r.label)));
   // compacto: data por cima do cartão (a tabela cabe no ecrã sem deslizar)
-  const whenCardCell = (r) => h('td', h('div', { class: 'small muted' }, fleetWhen(new Date(r.at))), h('b', cardName(r.label)), h('div', { class: 'muted small' }, `${FU_KIND[r.kind]}${r.last4 ? ` · …${r.last4}` : ''}`));
+  const whenCardCell = (r) => h('td', h('div', { class: 'small muted' }, fleetWhen(new Date(r.at))), h('b', cardName(r.label)));
   const vehCell = (r) => h('td', r.plate ? h('b', r.plate) : r.person ? h('b', r.person) : h('span', { class: 'muted' }, '—'),
     r.plate && r.person ? h('div', { class: 'small' }, r.person) : null,
     r.model ? h('div', { class: 'muted small' }, [r.model, r.tank ? `${num(r.tank, 0)} L` : null, r.fuelType ? FU_TYPE[r.fuelType] : null].filter(Boolean).join(' · ')) : r.linkType && r.linkType !== 'frota' ? h('div', { class: 'muted small' }, d.linkTypes[r.linkType]) : null);

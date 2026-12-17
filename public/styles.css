@@ -435,7 +435,12 @@ tr.fvmore .btn{margin:2px 4px 2px 0}
 .fvhd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
 .fvhd h3{margin:0}
 details.fvalert{margin-top:12px}
-details.fvalert>summary{display:flex;justify-content:space-between;align-items:center;gap:8px}
+details.fvalert>summary{display:grid;grid-template-columns:210px 64px minmax(0,1fr) auto 14px;align-items:center;gap:12px}
+details.fvalert>summary>a{justify-self:end}
+.fvcol-n{justify-self:center}.fvcol-sub{min-width:0}.fvcol-km{text-align:right}
+.fvgroups details>summary.fvgsum{display:grid;grid-template-columns:110px minmax(0,1fr) 130px 90px 14px;align-items:center;gap:12px}
+@media (max-width:700px){details.fvalert>summary{grid-template-columns:1fr auto auto 14px}details.fvalert>summary .fvcol-sub{grid-column:1/-1;grid-row:2}
+.fvgroups details>summary.fvgsum{grid-template-columns:1fr auto auto 14px}.fvgsum .fvcol-sub{grid-column:1/-1;grid-row:2}}
 .fvset{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:16px}
 .fvset h2{margin:0 0 8px;font-size:17px}
 @media (max-width:560px){.fvgrid2{grid-template-columns:1fr}.fvstamp{display:none}}
