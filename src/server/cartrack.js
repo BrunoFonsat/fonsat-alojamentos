@@ -9,9 +9,11 @@ const DETAILS_MS = 60 * 60 * 1000; // ficha das viaturas (tipo, marca, modelo) m
 let cache = null; // { at, key, data }
 let details = null; // { at, key, map: Map(vehicle_id → { type, make, model, colour }) }
 
-// A Cartrack não diz o número de lugares: reconhece-se a carrinha de 9 lugares pelo tipo ou modelo (afinar com os dados reais)
-// e, em último caso, pela lista CARTRACK_VANS (matrículas separadas por vírgulas).
-const VAN_RE = /\b(van|minibus|mini-bus|minivan|furg[aã]o|carrinha|comercial|9 ?lug|9 ?seat|transit|tourneo|vito|viano|trafic|vivaro|primastar|transporter|caravelle|multivan|jumpy|expert|proace|traveller|spacetourer|scudo|talento|ducato|boxer|jumper|sprinter|master|movano|crafter|nv300|nv400|h-?1|staria)\b/i;
+// A Cartrack não diz o número de lugares: a carrinha de 9 lugares reconhece-se pelo modelo, confirmado com a frota
+// real a 17/12/2026 (Vito, Viano, Tourneo Custom, Proace/Proace Verso, Spacetourer, Jumpy, Vivaro, Transporter,
+// Transit/Transit Custom/Transit 350E). As comerciais pequenas (Transit Connect/Courier, Tourneo Courier, Kangoo,
+// Citan, Dokker) ficam carro. Outras de 9 lugares: pôr a matrícula em CARTRACK_VANS (separadas por vírgulas).
+const VAN_RE = /\b(vito|viano|tourneo custom|proace|spacetourer|jumpy|vivaro|transporter|transit(?! (connect|courier))|traveller|caravelle|multivan|minibus|mini-bus|9 ?lug|9 ?seat)/i;
 const plateKey = (t) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const vanList = () => new Set(String(process.env.CARTRACK_VANS ?? '').split(',').map(plateKey).filter(Boolean));
 
