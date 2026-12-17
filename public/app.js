@@ -1251,6 +1251,8 @@ function viewMap() {
 // O servidor guarda tudo por dia: dias anteriores nunca se pedem de novo à Cartrack; o dia de hoje no máximo a cada 15 min.
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
+/** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
+const editing = (el) => { const f = document.activeElement; return !!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName); };
 const FV_TABS = [['viaturas', 'Viaturas'], ['motoristas', 'Motoristas'], ['semcartao', 'Sem cartão'], ['paradas', 'Paradas'], ['km', 'Quilometragem'], ['combustivel', 'Combustível']];
 const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1305,7 +1307,7 @@ function viewFleetPage() {
     body.replaceChildren(fleetBody(d, routeBox, from, to));
     if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; kmTabCount(); } }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
-    if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) { fvCache = null; load(); } }, 20000);
+    if (d.fills.pending && !d.fills.error) { const again = () => { if (!page.isConnected) return; if (editing(page)) { setTimeout(again, 20000); return; } fvCache = null; load(); }; setTimeout(again, 20000); }
   };
   mounts.push(() => load());
   return page;
@@ -1464,7 +1466,7 @@ function fuelPane(pane, from, to, openRoute) {
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
     box.replaceChildren(fuelBody(d, () => { fuCache = null; load(); }, openRoute));
-    if (d.fills.pending && !d.fills.error) setTimeout(() => { if (box.isConnected) { fuCache = null; load(); } }, 20000);
+    if (d.fills.pending && !d.fills.error) { const again = () => { if (!box.isConnected) return; if (editing(box)) { setTimeout(again, 20000); return; } fuCache = null; load(); }; setTimeout(again, 20000); }
   };
   load();
 }
@@ -1493,8 +1495,16 @@ function fuelBody(d, reload, openRoute) {
     const type = h('select', { 'aria-label': 'Tipo' }, Object.entries(d.linkTypes).map(([k, l]) => h('option', { value: k, selected: (preset.type ?? 'frota') === k }, l)));
     // viatura da frota: escolher da lista da Cartrack; funcionário/alugado: matrícula escrita à mão
     const inFleet = d.fleet.some((v) => v.plate === preset.plate);
-    const pick = h('select', { 'aria-label': 'Viatura da frota', style: 'max-width:260px' }, h('option', { value: '' }, 'Escolher viatura…'),
-      d.fleet.map((v) => h('option', { value: v.plate, selected: v.plate === preset.plate }, v.model ? `${v.plate} · ${v.model}` : v.plate)));
+    const optLbl = (v) => (v.model ? `${v.plate} · ${v.model}` : v.plate);
+    const pick = h('select', { 'aria-label': 'Viatura da frota', style: 'max-width:260px' });
+    const fillPick = (q = '') => {
+      const k = plain(q).replace(/[\s-]/g, ''), cur = pick.value || (inFleet ? preset.plate : '');
+      const list = d.fleet.filter((v) => !k || plain(optLbl(v)).replace(/[\s-]/g, '').includes(k));
+      pick.replaceChildren(h('option', { value: '' }, list.length ? (k ? `${list.length} viatura(s) encontrada(s)…` : 'Escolher viatura…') : 'Nenhuma viatura encontrada'),
+        ...list.map((v) => h('option', { value: v.plate, selected: v.plate === cur || (list.length === 1 && !!k) }, optLbl(v))));
+    };
+    fillPick();
+    const find = h('input', { type: 'search', placeholder: 'Pesquisar matrícula ou modelo', 'aria-label': 'Pesquisar viatura', style: 'width:200px', oninput: (e) => fillPick(e.target.value) });
     const typed = h('input', { type: 'text', value: inFleet ? '' : preset.plate ?? '', placeholder: 'Matrícula', 'aria-label': 'Matrícula', style: 'width:130px' });
     const plate = { get value() { return type.value === 'frota' ? pick.value : typed.value; } };
     const since = h('input', { type: 'date', value: preset.since ?? isoDay(new Date()), 'aria-label': 'Desde' });
@@ -1505,9 +1515,9 @@ function fuelBody(d, reload, openRoute) {
       try { await api('POST', '/api/frota/combustivel/cartao', { label, type: type.value, plate: plate.value, since: since.value }); reload(); }
       catch (e) { out.textContent = e.message; save.disabled = false; }
     } }, 'Guardar');
-    const sync = () => { pick.hidden = type.value !== 'frota'; typed.hidden = type.value === 'frota' || type.value === 'nenhum'; };
+    const sync = () => { pick.hidden = find.hidden = type.value !== 'frota'; typed.hidden = type.value === 'frota' || type.value === 'nenhum'; };
     type.onchange = sync; sync();
-    return h('span', { class: 'fuform' }, type, pick, typed, h('span', { class: 'small muted' }, 'desde'), since, save, out);
+    return h('span', { class: 'fuform' }, type, find, pick, typed, h('span', { class: 'small muted' }, 'desde'), since, save, out);
   };
 
   if (mem.fuTab === 'alertas') {
