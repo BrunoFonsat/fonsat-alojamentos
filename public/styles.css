@@ -448,3 +448,9 @@ details.fvalert>summary{display:flex;justify-content:space-between;align-items:c
 .fvcatpar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
 .fvcatpar input[type=number],.fvcatpar input[type=time]{padding:4px 8px}
 @media (max-width:700px){.fvcatrow{grid-template-columns:1fr}}
+
+/* combustível › administrativos */
+.fuadm-edit{display:grid;gap:8px;padding:6px 0}
+.fuadm-pending{border-left:3px solid var(--warn,#d9a400)}
+.fuadm-card{padding:10px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}
+.fuadm-pending h3+.fuadm-card{border-top:0}

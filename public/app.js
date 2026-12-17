@@ -1262,7 +1262,8 @@ function viewMap() {
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
 /** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
-const editing = (el) => { const f = document.activeElement; return !!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName); };
+/** O utilizador está a mexer nesta zona (campo com foco ou editor «Editar/Alterar» aberto): as atualizações automáticas esperam. */
+const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden])'); };
 const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayStart = (s) => new Date(`${s}T00:00:00`);
@@ -1800,6 +1801,9 @@ function fuelBody(d, reload, openRoute) {
     return h('span', { class: 'fuform' }, type, find, pick, typed, isAdmin ? [h('span', { class: 'small muted' }, 'pessoa'), findP, person] : null, h('span', { class: 'small muted' }, 'desde'), since, save, out);
   };
 
+  const linkHist = (c) => (c.links.length ? h('ul', { class: 'small fuhist' }, c.links.slice().reverse().map((l) => h('li', `desde ${dateLabel(l.since)}: ${linkText(l)} `, h('span', { class: 'muted' }, `(${l.by})`), ' ',
+    h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${cardName(c.label)} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null);
+
   if (mem.fuTab === 'alertas') {
     if (sensors.length) add(h('div', { class: 'panel' }, h('h3', `Centralina não deteta abastecimentos (${sensors.length})`),
       h('p', { class: 'muted small' }, 'Nestas viaturas a Cartrack detetou menos de 30% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).'),
@@ -1834,8 +1838,7 @@ function fuelBody(d, reload, openRoute) {
       table(['Cartão', 'Tipo', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, { t: 'Alertas', n: true }, ''], d.cards.map((c) => {
         const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 8 },
           c.kind === 'matricula' ? h('span', { class: 'small muted' }, 'Cartão com a matrícula do carro: associação automática.') : [linkForm(c.label),
-            c.links.length ? h('ul', { class: 'small fuhist' }, c.links.slice().reverse().map((l) => h('li', `desde ${dateLabel(l.since)}: ${linkText(l)} `, h('span', { class: 'muted' }, `(${l.by})`), ' ',
-              h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${c.label} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null]));
+            linkHist(c)]));
         return [h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
           h('td', c.kind === 'matricula' ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || c.current.person || d.linkTypes[c.current.type]), c.current.plate && c.current.person ? h('span', ` + ${c.current.person}`) : null, ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
           td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true), h('td', { class: 'n' }, c.alerts ? chip('bad', String(c.alerts)) : '0'),
@@ -1844,27 +1847,41 @@ function fuelBody(d, reload, openRoute) {
   }
   if (mem.fuTab === 'admin') {
     const rows = R.filter((r) => r.kind === 'administrativo');
+    const end4 = (c) => /^\d{6,}-(\d{4})$/.exec(c.label)?.[1] ?? '';
+    // editor de um cartão: letra + associação (carro e/ou pessoa) + histórico de associações
+    const editor = (c) => {
+      const inp = h('input', { type: 'text', value: c.alias ?? '', maxlength: 12, placeholder: 'A, B, C…', 'aria-label': `Letra do cartão terminado em ${end4(c)}`, style: 'width:80px;text-transform:uppercase' });
+      const out = h('span', { class: 'small', 'aria-live': 'polite' });
+      const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api('POST', '/api/frota/combustivel/cartao/nome', { label: c.label, alias: inp.value }); reload(); } catch (e) { out.textContent = e.message; out.className = 'small bad-t'; } } }, 'Guardar letra');
+      return h('div', { class: 'fuadm-edit' },
+        h('div', { class: 'fuform' }, h('span', { class: 'small muted' }, 'Letra'), inp, save, out),
+        h('div', h('div', { class: 'small muted' }, c.current ? 'Mudar a associação a partir de uma data:' : 'Associar a um carro, a uma pessoa ou aos dois:'),
+          linkForm(c.label, c.current ? { type: c.current.type, plate: c.current.plate, workerId: c.current.workerId } : { type: 'nenhum', since: rows.filter((r) => r.label === c.label).map((r) => r.at.slice(0, 10)).sort()[0] })),
+        linkHist(c));
+    };
+    const totals = (c) => h('span', { class: 'small muted' }, `${c.n} abast. · ${num(c.litres, 0)} L · ${eur(c.amount, 0)}`);
+    const pending = admin.filter((c) => !c.alias || !c.current), done = admin.filter((c) => c.alias && c.current);
+    const rowsDone = done.map((c) => {
+      const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 6 }, editor(c)));
+      return [h('tr', h('td', h('b', cardName(c.label)), h('div', { class: 'muted small' }, `…${end4(c)}`)),
+        h('td', linkText(c.current), h('div', { class: 'muted small' }, `desde ${dateLabel(c.current.since)}`)),
+        td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true),
+        h('td', h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false', onclick: (ev) => { more.hidden = !more.hidden; ev.target.setAttribute('aria-expanded', String(!more.hidden)); ev.target.textContent = more.hidden ? 'Editar' : 'Fechar'; } }, 'Editar'))), more];
+    }).flat();
     const byMonth = new Map();
     for (const r of rows) { const k = `${r.label}|${r.at.slice(0, 7)}`; const e = byMonth.get(k) ?? { label: r.label, month: r.at.slice(0, 7), n: 0, l: 0, eur: 0 }; e.n++; e.l += r.litres; e.eur += r.amount; byMonth.set(k, e); }
-    const letterRow = (c) => {
-      const inp = h('input', { type: 'text', value: c.alias ?? '', maxlength: 12, placeholder: 'A, B, C…', 'aria-label': `Letra do cartão ${c.label}`, style: 'width:80px;text-transform:uppercase' });
-      const out = h('span', { class: 'small', 'aria-live': 'polite' });
-      const save = h('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api('POST', '/api/frota/combustivel/cartao/nome', { label: c.label, alias: inp.value }); reload(); } catch (e) { out.textContent = e.message; out.className = 'small bad-t'; } } }, 'Guardar');
-      const m = /^(\d{6,})-(\d{4})$/.exec(c.label);
-      return h('tr', h('td', h('b', cardName(c.label))), td(m ? `…${m[2]}` : c.label), h('td', h('span', { class: 'fuform' }, inp, save, out)),
-        td(c.current ? linkText(c.current) : '—'), td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true));
-    };
-    add(h('p', { class: 'muted small' }, 'Cartões administrativos (515798002A, 002B…). O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos do número. Indique a letra de cada um (uma vez). Em «Cartões › Alterar» associe cada cartão a um carro, a uma pessoa ou aos dois: com carro, os abastecimentos são cruzados com a Cartrack; só com pessoa, aparecem no resumo por pessoa.'),
-      (() => { // abastecimentos dos administrativos por pessoa e mês (quando a associação tem pessoa)
-        const by = new Map();
-        for (const r of rows.filter((x) => x.person)) { const k = `${r.person}|${r.at.slice(0, 7)}`; const e = by.get(k) ?? { person: r.person, month: r.at.slice(0, 7), n: 0, l: 0, eur: 0, cards: new Set() }; e.n++; e.l += r.litres; e.eur += r.amount; e.cards.add(cardName(r.label)); by.set(k, e); }
-        return by.size ? h('div', { class: 'panel' }, h('h3', 'Por pessoa'), table(['Pessoa', 'Mês', 'Cartões', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }],
-          [...by.values()].sort((x, y) => x.person.localeCompare(y.person, 'pt') || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', e.person)), td(monthLabel(e.month)), td([...e.cards].join(', ')), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null;
-      })(),
-      admin.length ? table(['Cartão', 'Fim do n.º', 'Letra', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], admin.map(letterRow)) : null,
+    const byPerson = new Map();
+    for (const r of rows.filter((x) => x.person)) { const k = `${r.person}|${r.at.slice(0, 7)}`; const e = byPerson.get(k) ?? { person: r.person, month: r.at.slice(0, 7), n: 0, l: 0, eur: 0, cards: new Set() }; e.n++; e.l += r.litres; e.eur += r.amount; e.cards.add(cardName(r.label)); byPerson.set(k, e); }
+    const fold = (title, body) => h('details', { class: 'panel fold' }, h('summary', title), body);
+    add(h('p', { class: 'muted small' }, 'O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos. Defina uma vez a letra e a associação (carro, pessoa ou os dois); depois fica guardado e pode ser alterado em «Editar». Com carro, os abastecimentos são cruzados com a Cartrack.'),
       admin.length ? null : h('p', { class: 'muted' }, 'Ainda não apareceram cartões administrativos nos extratos importados.'),
-      byMonth.size ? table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((a, b) => a.label.localeCompare(b.label) || b.month.localeCompare(a.month)).map((e) => h('tr', h('td', h('b', cardName(e.label))), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true)))) : null,
-      rows.length ? h('details', { class: 'panel fold' }, h('summary', `Transações (${rows.length})`), fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn)) : null);
+      pending.length ? h('div', { class: 'panel fuadm-pending' }, h('h3', `Por definir (${pending.length})`),
+        pending.map((c) => h('div', { class: 'fuadm-card' }, h('div', h('b', cardName(c.label)), ' ', chip('warn', [!c.alias ? 'sem letra' : null, !c.current ? 'sem associação' : null].filter(Boolean).join(' · ')), ' ', totals(c)), editor(c)))) : null,
+      done.length ? table(['Cartão', 'Associação', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, ''], rowsDone) : null,
+      byPerson.size ? fold(`Por pessoa (${new Set([...byPerson.values()].map((e) => e.person)).size})`, table(['Pessoa', 'Mês', 'Cartões', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }],
+        [...byPerson.values()].sort((x, y) => x.person.localeCompare(y.person, 'pt') || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', e.person)), td(monthLabel(e.month)), td([...e.cards].join(', ')), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null,
+      byMonth.size ? fold('Por mês', table(['Cartão', 'Mês', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }], [...byMonth.values()].sort((x, y) => x.label.localeCompare(y.label) || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', cardName(e.label))), td(monthLabel(e.month)), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null,
+      rows.length ? fold(`Transações (${rows.length})`, fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn)) : null);
   }
   if (mem.fuTab === 'semcartrack') {
     const g = new Map();
