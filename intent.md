@@ -72,7 +72,7 @@ O combustível é pago com cartões de empresa. Sem cruzar dados, ninguém sabe 
 | **Paradas / sem sinal** | Viatura a pagar aluguer e seguro sem trabalhar; centralina desligada para esconder uso; furto ou avaria não comunicada. |
 | **Consumo L/100 km** | Consumo muito acima do normal pode ser combustível desviado, condução agressiva ou avaria. |
 
-Cada uma destas páginas mostra no topo uma faixa **«Porque importa»** com estes riscos, para quem trata o alerta perceber o que está em jogo.
+Cada uma destas páginas mostra no topo uma faixa **«Porque importa»** (recolhida; abre com «Mostrar») com estes riscos, para quem trata o alerta perceber o que está em jogo.
 
 ### Fontes de dados
 

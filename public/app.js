@@ -1268,7 +1268,7 @@ const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', '
 const fvMonth = (back) => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - back, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0); return { from: isoDay(d), to: isoDay(last), label: `${MONTHS_PT[d.getMonth()]} ${d.getFullYear()}` }; };
 /** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
 /** O utilizador está a mexer nesta zona (campo com foco ou editor «Editar/Alterar» aberto): as atualizações automáticas esperam. */
-const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden])'); };
+const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden]), .fvrisk:not(.off)'); };
 const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayStart = (s) => new Date(`${s}T00:00:00`);
@@ -1351,7 +1351,7 @@ function fvBadges() {
   }
 }
 
-// «Porque importa»: o risco por trás de cada página de alertas (faixa no topo, pode ser recolhida e fica memorizado)
+// «Porque importa»: o risco por trás de cada página de alertas (faixa no topo, recolhida por omissão; abre com «Mostrar» e volta a recolher ao mudar de secção ou redesenhar)
 const FV_RISK = {
   alertas: ['Alertas da frota', ['Cruzam a Cartrack, os extratos de combustível e o controlo do escritório: uma diferença entre eles é o primeiro sinal de uso indevido ou de informação errada.', 'Alerta não tratado = prejuízo que continua (combustível, multas, aluguer de viaturas paradas).', 'Tratar semanalmente evita que o problema só se descubra no fecho do mês.']],
   viaturas: ['Consumo fora do normal', ['Consumo (L/100 km) muito acima do habitual pode indicar combustível desviado: abastecido no cartão mas não gasto nesta viatura.', 'Condução agressiva ou excesso de carga: mais gasto, mais desgaste e mais risco de acidente.', 'Avaria (injeção, pneus, filtros) que fica mais cara se não for vista a tempo.']],
@@ -1363,12 +1363,12 @@ const FV_RISK = {
 };
 function fvRisk(sec) {
   const r = FV_RISK[sec]; if (!r) return null;
-  const hid = mem.fvRiskOff ?? (mem.fvRiskOff = {});
-  const box = h('div', { class: `fvrisk${hid[sec] ? ' off' : ''}`, role: 'note' });
+  let off = true; // não se memoriza: cada vez que a página é desenhada começa recolhida
+  const box = h('div', { class: 'fvrisk off', role: 'note' });
   const draw = () => {
-    const off = !!hid[sec]; box.className = `fvrisk${off ? ' off' : ''}`;
-    const btn = h('button', { type: 'button', class: 'btn sm', 'aria-expanded': String(!off), onclick: () => { hid[sec] = !off; remember(); draw(); } }, off ? 'Mostrar' : 'Recolher');
-    box.replaceChildren(h('div', { class: 'fvrisk-hd' }, h('b', '⚠ Porque importa', off ? '' : ` · ${r[0]}`), btn), off ? null : h('ul', r[1].map((x) => h('li', x))));
+    box.className = `fvrisk${off ? ' off' : ''}`;
+    const btn = h('button', { type: 'button', class: 'btn sm', 'aria-expanded': String(!off), onclick: () => { off = !off; draw(); } }, off ? 'Mostrar' : 'Recolher');
+    box.replaceChildren(h('div', { class: 'fvrisk-hd' }, h('b', `⚠ Porque importa · ${r[0]}`), btn), off ? null : h('ul', r[1].map((x) => h('li', x))));
   };
   draw();
   return box;

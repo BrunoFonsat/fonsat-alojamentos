@@ -424,5 +424,5 @@ Um ficheiro com as folhas **«Alojamentos»**, **«Funcionários»** e **«Instr
 
 - **Fazer perguntas antes de construir** funcionalidades novas, até ter a informação necessária. Não criar páginas provisórias com base em suposições.
 - Responder em português de Portugal.
-- **Intenção do projeto** (porque existe, que riscos se querem apanhar): `intent.md`. Cada página de alertas da frota tem a faixa «Porque importa» (`FV_RISK` em `public/app.js`).
+- **Intenção do projeto** (porque existe, que riscos se querem apanhar): `intent.md`. Cada página de alertas da frota tem a faixa «Porque importa» (`FV_RISK` em `public/app.js`), recolhida por omissão: abre com «Mostrar» e volta a recolher ao mudar de secção.
 - Usar dados fictícios em testes. Com dados reais de pessoas, guardar o mínimo necessário (RGPD).
