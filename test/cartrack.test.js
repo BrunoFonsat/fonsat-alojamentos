@@ -9,6 +9,7 @@ import { openDb } from '../src/server/db.js';
 import { createApp } from '../src/server/app.js';
 import { upsertUser } from '../src/server/auth.js';
 import { resetFleetCache } from '../src/server/cartrack.js';
+import { fillsIdle } from '../src/server/frota.js';
 
 process.env.ALOJ_LOGIN_MAX = '1000';
 const PW = 'Teste-Aloj-2026!';
@@ -85,14 +86,15 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
   }
 });
 
-test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito, velocidades, paradas +48 h, rota; sem condutor', async () => {
+test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito, motoristas, viagens sem cartão, paradas +48 h, rota e cache por dia', async () => {
   const { server, login } = await boot();
   const ctTime = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + '+00';
   const now = Date.now(), H = 36e5;
   const t1 = now - 30 * H, t2 = now - 6 * H; // duas viagens da AA-00-AA; a BB-11-BB não anda há mais de 30 dias
-  const trip = (id, start) => ({ trip_id: id, vehicle_id: 101, registration: 'AA-00-AA', start_timestamp: ctTime(start), end_timestamp: ctTime(start + 2 * H),
+  const trip = (id, start, driver) => ({ trip_id: id, vehicle_id: 101, registration: 'AA-00-AA', start_timestamp: ctTime(start), end_timestamp: ctTime(start + 2 * H),
     trip_duration_seconds: 7200, idle_time_seconds: 0, trip_distance: 200000, max_speed: 130, road_speeding_duration_seconds: 600,
-    harsh_braking_events: 1, start_location: 'Rua FictÃ­cia 1', end_location: 'Rua Fictícia 2', driver_name: 'Nome Fictício',
+    harsh_braking_events: 1, start_location: 'Rua FictÃ\u00adcia 1', end_location: 'Rua Fictícia 2',
+    ...(driver ? { driver_id: 'D1', driver_name: 'Motorista', driver_surname: 'Fictício', identification_tag_id: 'T1' } : { driver_id: null, identification_tag_id: null }),
     start_coordinates: { latitude: 43.3, longitude: -5.8 }, end_coordinates: { latitude: 43.5, longitude: -5.6 } });
   const fills = [
     { vehicle_id: 101, registration: 'AA-00-AA', fill_amount_litres: 40, fill_timestamp: ctTime(t1 - H), fill_odometer: 100000000, accurate: true },
@@ -104,7 +106,7 @@ test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito
     res.writeHead(200, { 'content-type': 'application/json' });
     if (u.pathname === '/rest/vehicles/status') return res.end(JSON.stringify(SAMPLE));
     if (u.pathname === '/rest/vehicles') return res.end(JSON.stringify({ data: [] }));
-    if (u.pathname.startsWith('/rest/trips')) return res.end(JSON.stringify({ data: [trip(1, t1), trip(2, t2)].filter((t) => inRange(t.start_timestamp)), meta: { last_page: 1 } }));
+    if (u.pathname.startsWith('/rest/trips')) return res.end(JSON.stringify({ data: [trip(1, t1, true), trip(2, t2, false)].filter((t) => inRange(t.start_timestamp)), meta: { last_page: 1 } }));
     if (u.pathname === '/rest/fuel/fills') return res.end(JSON.stringify({ data: fills.filter((f) => inRange(f.fill_timestamp)) }));
     if (u.pathname === '/rest/vehicles/AA-00-AA/events') return res.end(JSON.stringify({ data: [
       { latitude: 43.3, longitude: -5.8, speed: 50, road_speed: 90, road_speeding: false, event_ts: ctTime(t2 + 60e3), driver_id: 'x' },
@@ -119,9 +121,8 @@ test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito
     const qs = `from=${new Date(now - 7 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`;
     assert.equal((await d('GET', `/api/frota/resumo?${qs}`)).status, 404); // diretor (e outros perfis): não existe
     assert.equal((await g('GET', `/api/frota/resumo?${qs}`)).status, 200); // gestor vê
-    // os abastecimentos copiam-se em segundo plano: espera até não faltar nenhum dia
-    let r;
-    for (let i = 0; i < 50; i++) { r = await m('GET', `/api/frota/resumo?${qs}`); if (!r.json.fills.pending) break; await new Promise((s) => setTimeout(s, 100)); }
+    await fillsIdle(); // os abastecimentos copiam-se em segundo plano
+    let r = await m('GET', `/api/frota/resumo?${qs}`);
     assert.equal(r.status, 200, JSON.stringify(r.json));
     const a = r.json.vehicles.find((v) => v.plate === 'AA-00-AA'), b = r.json.vehicles.find((v) => v.plate === 'BB-11-BB');
     assert.equal(a.km, 400); assert.equal(a.trips, 2); assert.equal(a.max, 130); assert.equal(a.avg, 100);
@@ -130,17 +131,33 @@ test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito
     assert.equal(a.overMin, 20); assert.equal(a.overPct, 8.3);
     assert.ok(a.stoppedH <= 5);
     assert.equal(b.stoppedH, null); assert.equal(b.km, 0); assert.equal(b.l100, null); // não andou nos últimos 30 dias
-    assert.ok(!JSON.stringify(r.json).includes('Fictício')); // RGPD: sem condutor
+    // motoristas: só o nome do cartão; viagem sem cartão aparece à parte (com a viatura, para identificar quem a levou)
+    assert.equal(r.json.drivers.length, 1);
+    assert.deepEqual({ name: r.json.drivers[0].name, km: r.json.drivers[0].km, trips: r.json.drivers[0].trips, plates: r.json.drivers[0].plates }, { name: 'Motorista Fictício', km: 200, trips: 1, plates: ['AA-00-AA'] });
+    assert.equal(r.json.noCard.total, 1); assert.equal(r.json.noCard.trips[0].plate, 'AA-00-AA'); assert.equal(r.json.noCard.trips[0].from, 'Rua Fictícia 1');
+    assert.equal(a.noCard, 1); assert.equal(a.drivers, 1);
+    assert.ok(!JSON.stringify(r.json).includes('"phone')); // nada além do nome
+    // cache: dias fechados não se pedem de novo; o dia de hoje só depois de 15 min (ou com refresh=1)
+    const tripsCalls = () => ct.seen.filter((x) => x.url.startsWith('/rest/trips')).length;
+    const n1 = tripsCalls();
+    await m('GET', `/api/frota/resumo?${qs}`);
+    assert.equal(tripsCalls(), n1);
+    await m('GET', `/api/frota/resumo?${qs}&refresh=1`);
+    assert.ok(tripsCalls() > n1 && tripsCalls() <= n1 + 2); // só hoje (e ontem, se ainda não fechou)
+    await fillsIdle();
     // período demasiado longo: erro claro
     assert.equal((await m('GET', `/api/frota/resumo?from=${new Date(now - 200 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`)).status, 422);
-    // rota: viagens + pontos (sem 0,0), excesso marcado, moradas com acentos corrigidos
-    r = await g('GET', `/api/frota/rota?plate=AA-00-AA&from=${new Date(t2 - H).toISOString()}&to=${new Date(now).toISOString()}`);
+    // rota: viagens + pontos (sem 0,0), excesso marcado, moradas com acentos corrigidos, motorista por viagem
+    const rq = `/api/frota/rota?plate=AA-00-AA&from=${new Date(t2 - H).toISOString()}&to=${new Date(now).toISOString()}`;
+    r = await g('GET', rq);
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(r.json.trips.length, 1); assert.equal(r.json.trips[0].from, 'Rua Fictícia 1');
+    assert.equal(r.json.trips.length, 1); assert.equal(r.json.trips[0].from, 'Rua Fictícia 1'); assert.equal(r.json.trips[0].driver, null);
     assert.equal(r.json.points.length, 2); assert.deepEqual(r.json.points.map((p) => p[4]), [0, 1]);
-    assert.ok(!JSON.stringify(r.json).includes('Fictício') && !JSON.stringify(r.json).includes('driver'));
+    const ev = () => ct.seen.filter((x) => x.url.includes('/events')).length, e1 = ev();
+    await g('GET', rq); assert.equal(ev(), e1); // pontos guardados: segundo clique não vai à Cartrack
     assert.equal((await d('GET', '/api/frota/rota?plate=AA-00-AA')).status, 404);
   } finally {
+    await fillsIdle();
     server.close(); ct.srv.close(); resetFleetCache();
     for (const k of ['CARTRACK_URL', 'CARTRACK_USER', 'CARTRACK_KEY']) delete process.env[k];
   }

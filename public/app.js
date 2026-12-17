@@ -1247,9 +1247,12 @@ function viewMap() {
 
 // ---------- ficha da casa ----------
 // ---------- Rastreio de viaturas (#/rastreioviaturas): master e gestores ----------
-// Ranking de consumo (L/100 km), velocidades, viaturas paradas há mais de 48 h e rota por dia/semana/período.
+// Separadores: Viaturas (consumo L/100 km), Motoristas (condução e km), Sem cartão (viagens sem motorista identificado) e Paradas (+48 h).
+// O servidor guarda tudo por dia: dias anteriores nunca se pedem de novo à Cartrack; o dia de hoje no máximo a cada 15 min.
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
+const FV_TABS = [['viaturas', 'Viaturas'], ['motoristas', 'Motoristas'], ['semcartao', 'Sem cartão'], ['paradas', 'Paradas']];
+const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayStart = (s) => new Date(`${s}T00:00:00`);
 /** Período escolhido → { from, to } (datas locais). */
@@ -1260,100 +1263,163 @@ function fvRange() {
   return { from: new Date(+today - (n - 1) * 864e5), to: now };
 }
 const hoursLabel = (hrs) => (hrs == null ? 'mais de 30 dias' : hrs >= 48 ? `${Math.floor(hrs / 24)} dias` : `${hrs} h`);
-let fvCache = null; // { key, at, data } — o resumo demora ~30 s: reaproveita-se durante 5 min
-const FV_COLS = [
-  ['plate', 'Viatura'], ['km', 'Km', true], ['trips', 'Viagens', true], ['litres', 'Litros', true], ['l100', 'L/100 km', true],
-  ['avg', 'Vel. média', true], ['max', 'Pico', true], ['overPct', 'Acima do limite', true],
-];
+const hhmm = (t) => new Date(t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+let fvCache = null; // { key, at, data } — resposta da última abertura (1 min), para mudar de separador sem voltar ao servidor
+const fmt1 = (x) => (x == null ? '—' : num(x, 1));
+const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 
 function viewFleetPage() {
-  mem.fvDays ??= '7'; mem.fvSort ??= 'l100';
+  mem.fvDays ??= '7'; mem.fvTab ??= 'viaturas'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
   if (mem.fvDays === 'p') { mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvTo ??= isoDay(new Date()); }
   const { from, to } = fvRange();
   const key = `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
-  const body = h('div', h('p', { class: 'muted' }, 'A carregar dados da Cartrack… (a primeira vez pode demorar até 30 segundos)'));
+  const body = h('div', h('p', { class: 'muted' }, 'A carregar… (só a primeira abertura de cada dia vai buscar tudo à Cartrack e pode demorar até 1 minuto)'));
   const routeBox = h('div');
+  const stamp = h('span', { class: 'small muted', 'aria-live': 'polite' });
   const datesBar = mem.fvDays === 'p' ? h('span', { class: 'fvdates' },
-    h('input', { type: 'date', value: mem.fvFrom ?? isoDay(new Date(Date.now() - 6 * 864e5)), max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; remember(); render(); } }), ' até ',
-    h('input', { type: 'date', value: mem.fvTo ?? isoDay(new Date()), max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; remember(); render(); } })) : null;
+    h('input', { type: 'date', value: mem.fvFrom, max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; remember(); render(); } }), ' até ',
+    h('input', { type: 'date', value: mem.fvTo, max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; remember(); render(); } })) : null;
+  let refreshing = false;
   const page = h('div', { class: 'fv' },
-    h('div', { class: 'head' }, h('div', h('h1', 'Rastreio de viaturas'), h('div', { class: 'sub' }, 'Dados da Cartrack · consumo, velocidades, viaturas paradas e rotas')),
+    h('div', { class: 'head' }, h('div', h('h1', 'Rastreio de viaturas'), h('div', { class: 'sub' }, 'Dados da Cartrack · consumo, motoristas, viagens sem cartão, viaturas paradas e rotas')),
       h('a', { class: 'btn ghost', href: '#/mapa' }, icon('map'), ' Mapa')),
     h('div', { class: 'toolbar' }, seg(FV_PERIODS, mem.fvDays, (v) => { mem.fvDays = v; remember(); render(); }), datesBar,
-      h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { fvCache = null; render(); } }, 'Atualizar')),
+      h('button', { class: 'btn sm ghost', type: 'button', title: `Vai já à Cartrack buscar os dados de hoje (sem esperar os ${15} min)`, onclick: () => { if (!refreshing) { refreshing = true; load(true); } } }, 'Atualizar agora'), stamp),
     routeBox, body);
 
-  const load = async (quiet = false) => {
+  const load = async (force = false) => {
     let d;
     try {
-      if (fvCache && fvCache.key === key && Date.now() - fvCache.at < 5 * 60e3 && !quiet) d = fvCache.data;
-      else { d = await api('GET', `/api/frota/resumo?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`); fvCache = { key, at: Date.now(), data: d }; }
-    } catch (e) { if (page.isConnected) body.replaceChildren(alert('bad', e.message)); return; }
+      if (!force && fvCache && fvCache.key === key && Date.now() - fvCache.at < 60e3) d = fvCache.data;
+      else {
+        if (force) stamp.textContent = 'A atualizar da Cartrack…';
+        d = await api('GET', `/api/frota/resumo?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}${force ? '&refresh=1' : ''}`);
+        fvCache = { key, at: Date.now(), data: d };
+      }
+    } catch (e) { refreshing = false; if (page.isConnected) body.replaceChildren(alert('bad', e.message)); return; }
+    refreshing = false;
     if (!page.isConnected) return;
+    stamp.textContent = d.updatedAt ? `Dados de hoje copiados às ${hhmm(d.updatedAt)} · voltam a ser pedidos no máximo a cada ${d.freshMin} min` : '';
     body.replaceChildren(fleetBody(d, routeBox, from, to));
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
-    if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) load(true); }, 20000);
+    if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) { fvCache = null; load(); } }, 20000);
   };
   mounts.push(() => load());
   return page;
 }
 
 function fleetBody(d, routeBox, from, to) {
-  const V = d.vehicles;
+  const V = d.vehicles, D2 = d.drivers, NC = d.noCard;
   const moved = V.filter((v) => v.km > 0);
-  const km = V.reduce((s, v) => s + v.km, 0), litres = V.reduce((s, v) => s + v.litres, 0);
+  const km = V.reduce((s, v) => s + v.km, 0);
   const withL = V.filter((v) => v.l100 != null), kmL = withL.reduce((s, v) => s + v.tankKm, 0), lL = withL.reduce((s, v) => s + v.tankL, 0);
   const stopped = V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH).sort((a, b) => (b.stoppedH ?? 1e9) - (a.stoppedH ?? 1e9));
-  const openRoute = (v, day) => fleetRoute(routeBox, v, day, from, to);
+  const openRoute = (v, day) => fleetRoute(routeBox, typeof v === 'string' ? (V.find((x) => x.plate === v) ?? { plate: v }) : v, day, from, to);
+  const tab = mem.fvTab, pane = h('div');
+  const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false)); // append nativo escreveria «null»
+  const go = (k) => { mem.fvTab = k; remember(); render(); };
 
-  // ranking (clicar no cabeçalho muda a ordem)
-  const sortKey = mem.fvSort;
-  const val = (v) => (sortKey === 'plate' ? v.plate : v[sortKey]);
-  const rows = [...V].sort((a, b) => {
-    const x = val(a), y = val(b);
-    if (sortKey === 'plate') return String(x).localeCompare(String(y));
-    return (y ?? -1) - (x ?? -1) || b.km - a.km;
-  });
-  const th = ([k, label, n]) => h('th', { class: `${n ? 'n ' : ''}sortable`, scope: 'col', 'aria-sort': k === sortKey ? 'descending' : null, tabindex: 0,
-    onclick: () => { mem.fvSort = k; remember(); render(); }, onkeydown: (e) => { if (e.key === 'Enter') { mem.fvSort = k; remember(); render(); } } }, label, k === sortKey ? ' ▾' : '');
-  const fmt1 = (x) => (x == null ? '—' : num(x, 1));
-  const rank = h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
-    h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), FV_COLS.map(th), h('th', { scope: 'col' }, ''))),
-    h('tbody', rows.map((v, i) => h('tr', { class: 'link', onclick: () => openRoute(v) },
-      td(String(i + 1), true),
-      h('td', h('b', v.plate), ' ', v.kind === 'van' ? chip('s', 'carrinha') : null, h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · ') || '—')),
-      td(num(v.km, 0), true), td(String(v.trips), true),
-      h('td', { class: 'n', title: v.roughFills ? `${v.roughFills} abastecimento(s) com leitura pouco precisa` : '' }, v.litres ? num(v.litres, 0) : '—', v.roughFills ? ' *' : ''),
-      h('td', { class: 'n', title: v.l100 == null ? (v.fills < 2 ? 'Precisa de pelo menos 2 abastecimentos no período' : 'Menos de 100 km entre o primeiro e o último abastecimento') : `${num(v.tankL, 0)} L em ${num(v.tankKm, 0)} km (entre o 1.º e o último abastecimento)` }, v.l100 == null ? h('span', { class: 'muted' }, '—') : h('b', fmt1(v.l100))),
-      td(v.avg == null ? '—' : `${v.avg} km/h`, true),
-      h('td', { class: `n${v.max >= 140 ? ' fvbad' : v.max >= 120 ? ' fvwarn' : ''}` }, v.max == null ? '—' : `${v.max} km/h`),
-      h('td', { class: 'n', title: v.overMin ? `${v.overMin} min acima do limite da estrada` : '' }, v.overPct == null ? '—' : `${fmt1(v.overPct)}%`),
-      h('td', h('button', { class: 'btn sm', type: 'button', onclick: (e) => { e.stopPropagation(); openRoute(v); } }, 'Rota')))))));
+  // filtros comuns (pesquisa e km mínimos)
+  const q = plain(mem.fvQ.trim()), minKm = Number(mem.fvMinKm) || 0;
+  const filters = (ph) => h('div', { class: 'toolbar' },
+    h('input', { type: 'search', value: mem.fvQ, placeholder: ph, 'aria-label': 'Filtrar', class: 'fvq',
+      oninput: (e) => { mem.fvQ = e.target.value; remember(); clearTimeout(filters.t); filters.t = setTimeout(() => { const pos = e.target.selectionStart; render(); const n = document.querySelector('.fvq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250); } }),
+    h('label', { class: 'small muted' }, 'Mínimo ', h('select', { 'aria-label': 'Km mínimos', onchange: (e) => { mem.fvMinKm = e.target.value; remember(); render(); } },
+      FV_MINKM.map(([v, l]) => h('option', { value: v, selected: mem.fvMinKm === v }, l)))));
+  const th = (k, label, n, stateKey) => h('th', { class: `${n ? 'n ' : ''}sortable`, scope: 'col', 'aria-sort': k === mem[stateKey] ? 'descending' : null, tabindex: 0,
+    onclick: () => { mem[stateKey] = k; remember(); render(); }, onkeydown: (e) => { if (e.key === 'Enter') { mem[stateKey] = k; remember(); render(); } } }, label, k === mem[stateKey] ? ' ▾' : '');
+  const sortBy = (rows, k, txt) => rows.sort((a, b) => (k === txt ? String(a[k] ?? '').localeCompare(String(b[k] ?? '')) : ((b[k] ?? -1) - (a[k] ?? -1)) || b.km - a.km));
+  const overTd = (x) => h('td', { class: 'n', title: x.overMin ? `${x.overMin} min acima do limite da estrada` : '' }, x.overPct == null ? '—' : `${fmt1(x.overPct)}%`);
+
+  if (tab === 'viaturas') {
+    const rows = sortBy(V.filter((v) => v.km >= minKm && (!q || plain(`${v.plate} ${v.model} ${v.colour}`).includes(q))), mem.fvSort, 'plate');
+    add(filters('Filtrar por matrícula, modelo ou cor'),
+      h('p', { class: 'muted small' }, 'L/100 km de depósito a depósito: litros abastecidos depois do 1.º abastecimento ÷ km do conta-quilómetros entre o 1.º e o último (precisa de 2 abastecimentos no período; 30 dias dá valores mais fiáveis). * = leitura pouco precisa. Clique numa viatura para ver a rota.'),
+      h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
+        h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), th('plate', 'Viatura', false, 'fvSort'), th('km', 'Km', true, 'fvSort'), th('trips', 'Viagens', true, 'fvSort'),
+          th('litres', 'Litros', true, 'fvSort'), th('l100', 'L/100 km', true, 'fvSort'), th('avg', 'Vel. média', true, 'fvSort'), th('max', 'Pico', true, 'fvSort'),
+          th('overPct', 'Acima do limite', true, 'fvSort'), th('noCard', 'Sem cartão', true, 'fvSort'), h('th', { scope: 'col' }, ''))),
+        h('tbody', rows.map((v, i) => h('tr', { class: 'link', onclick: () => openRoute(v) },
+          td(String(i + 1), true),
+          h('td', h('b', v.plate), ' ', v.kind === 'van' ? chip('s', 'carrinha') : null, h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · ') || '—')),
+          td(num(v.km, 0), true), td(String(v.trips), true),
+          h('td', { class: 'n', title: v.roughFills ? `${v.roughFills} abastecimento(s) com leitura pouco precisa` : '' }, v.litres ? num(v.litres, 0) : '—', v.roughFills ? ' *' : ''),
+          h('td', { class: 'n', title: v.l100 == null ? (v.fills < 2 ? 'Precisa de pelo menos 2 abastecimentos no período' : 'Menos de 100 km entre o primeiro e o último abastecimento') : `${num(v.tankL, 0)} L em ${num(v.tankKm, 0)} km (entre o 1.º e o último abastecimento)` }, v.l100 == null ? h('span', { class: 'muted' }, '—') : h('b', fmt1(v.l100))),
+          td(v.avg == null ? '—' : `${v.avg} km/h`, true),
+          h('td', { class: `n${speedCls(v.max)}` }, v.max == null ? '—' : `${v.max} km/h`),
+          overTd(v),
+          h('td', { class: 'n' }, v.noCard ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); mem.fvQ = v.plate; go('semcartao'); } }, chip('bad', String(v.noCard))) : h('span', { class: 'muted' }, '0')),
+          h('td', h('button', { class: 'btn sm', type: 'button', onclick: (e) => { e.stopPropagation(); openRoute(v); } }, 'Rota'))))))),
+      rows.length ? null : h('p', { class: 'muted' }, 'Nenhuma viatura com estes filtros.'));
+  }
+
+  if (tab === 'motoristas') {
+    const rows = sortBy(D2.filter((x) => x.km >= minKm && (!q || plain(`${x.name} ${x.plates.join(' ')}`).includes(q))), mem.fvDrvSort, 'name');
+    add(h('div', { class: 'toolbar' }, h('span', { class: 'small muted' }, 'Ordenar por'),
+      seg([['overPct', 'Condução'], ['km', 'Quilómetros']], ['overPct', 'km'].includes(mem.fvDrvSort) ? mem.fvDrvSort : '', (k) => { mem.fvDrvSort = k; remember(); render(); })),
+    filters('Filtrar por nome do motorista ou matrícula'),
+    h('p', { class: 'muted small' }, 'Motorista = nome do cartão de condutor passado na viatura. «Condução» ordena pela % do tempo a conduzir acima do limite da estrada; «Bruscas» = travagens, acelerações e curvas bruscas por cada 100 km. Clique num motorista para ver as viaturas que conduziu.'),
+    h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
+      h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), th('name', 'Motorista', false, 'fvDrvSort'), th('km', 'Km', true, 'fvDrvSort'), th('trips', 'Viagens', true, 'fvDrvSort'),
+        th('avg', 'Vel. média', true, 'fvDrvSort'), th('max', 'Pico', true, 'fvDrvSort'), th('overPct', 'Acima do limite', true, 'fvDrvSort'), th('harsh100', 'Bruscas /100 km', true, 'fvDrvSort'), th('last', 'Última viagem', false, 'fvDrvSort'))),
+      h('tbody', rows.flatMap((x, i) => {
+        const more = h('tr', { class: 'fvmore', hidden: true }, h('td'), h('td', { colspan: 8 }, h('span', { class: 'small muted' }, 'Viaturas (por km): '),
+          ...x.plates.map((p) => h('button', { class: 'btn sm ghost', type: 'button', onclick: () => openRoute(p) }, p, ' · rota'))));
+        return [h('tr', { class: 'link', 'aria-expanded': 'false', onclick: (e) => { more.hidden = !more.hidden; e.currentTarget.setAttribute('aria-expanded', String(!more.hidden)); } },
+          td(String(i + 1), true),
+          h('td', h('b', x.name), h('div', { class: 'muted small' }, `${x.plates.length} viatura${x.plates.length === 1 ? '' : 's'}: ${x.plates.slice(0, 3).join(', ')}${x.plates.length > 3 ? '…' : ''}`)),
+          td(num(x.km, 0), true), td(String(x.trips), true), td(x.avg == null ? '—' : `${x.avg} km/h`, true),
+          h('td', { class: `n${speedCls(x.max)}` }, x.max == null ? '—' : `${x.max} km/h`), overTd(x),
+          td(fmt1(x.harsh100), true), td(x.last ? fleetWhen(new Date(x.last)) : '—')), more];
+      })))),
+    rows.length ? null : h('p', { class: 'muted' }, D2.length ? 'Nenhum motorista com estes filtros.' : 'Sem viagens com cartão de condutor neste período.'));
+  }
+
+  if (tab === 'semcartao') {
+    const groups = new Map();
+    for (const t of NC.trips) { if (!groups.has(t.plate)) groups.set(t.plate, []); groups.get(t.plate).push(t); }
+    const veh = (p) => V.find((v) => v.plate === p) ?? { plate: p, model: '' };
+    const list = [...groups.entries()].map(([p, trips]) => ({ p, trips, km: trips.reduce((s, t) => s + t.km, 0) }))
+      .filter((g) => g.km >= minKm && (!q || plain(`${g.p} ${veh(g.p).model}`).includes(q))).sort((a, b) => b.trips.length - a.trips.length || b.km - a.km);
+    add(filters('Filtrar por matrícula ou modelo'),
+      h('p', { class: 'muted small' }, 'Viagens feitas sem passar o cartão de condutor: não se sabe quem conduzia (problema em caso de multa). Abra a viatura para ver cada viagem e a rota.'),
+      NC.trips.length < NC.total ? alert('warn', `Mostram-se as ${NC.trips.length} viagens mais recentes de ${NC.total}. Escolha um período mais curto para ver todas.`) : null,
+      list.length ? h('div', { class: 'fvgroups' }, list.map((g, gi) => h('details', { class: 'panel fold', open: list.length === 1 || (gi === 0 && !!q) },
+        h('summary', h('span', h('b', g.p), ' ', h('span', { class: 'muted small' }, veh(g.p).model || ''), ' ', chip('bad', `${g.trips.length} viage${g.trips.length === 1 ? 'm' : 'ns'}`), ' ', h('span', { class: 'muted small' }, `${num(g.km, 0)} km`))),
+        table(['Início', 'Fim', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'De → Para', ''], g.trips.map((t) => h('tr',
+          td(fleetWhen(new Date(t.start))), td(t.end ? hhmm(t.end) : '—'), td(num(t.km, 1), true),
+          h('td', { class: `n${speedCls(t.max)}` }, t.max == null ? '—' : `${t.max} km/h`),
+          h('td', { class: 'small' }, `${t.from || '—'} → ${t.to || '—'}`),
+          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => openRoute(veh(g.p), isoDay(new Date(t.start))) }, 'Rota'))))))))
+        : h('p', { class: 'muted' }, NC.total ? 'Nenhuma viatura com estes filtros.' : 'Todas as viagens do período têm motorista identificado.'));
+  }
+
+  if (tab === 'paradas') {
+    add(h('p', { class: 'muted small' }, `Viaturas que não andam há mais de ${d.stopH} horas. «Sem sinal» quer dizer que a centralina também não comunica: pode ser bateria, avaria do equipamento ou viatura numa garagem sem rede.`),
+      stopped.length ? table(['Viatura', 'Parada há', 'Última viagem', 'Estado', 'Onde está', ''], stopped.map((v) => h('tr',
+        h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')),
+        td(hoursLabel(v.stoppedH)), td(v.lastMove ? fleetWhen(new Date(v.lastMove)) : '—'),
+        h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal')),
+        h('td', { class: 'small' }, v.addr || '—'),
+        h('td', v.lastMove ? h('button', { class: 'btn sm', type: 'button', title: 'Rota do último dia em que andou', onclick: () => openRoute(v, isoDay(new Date(v.lastMove))) }, 'Rota') : null))))
+        : h('p', { class: 'muted' }, 'Nenhuma viatura parada há mais de 48 horas.'));
+  }
 
   const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
     : d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
-
+  const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
+  const tabLbl = { semcartao: NC.total ? `Sem cartão (${NC.total})` : 'Sem cartão', paradas: stopped.length ? `Paradas (${stopped.length})` : 'Paradas', motoristas: `Motoristas (${D2.length})` };
+  const kpiGo = (k, ...args) => { const el = kpi(...args); el.classList.add('link'); el.tabIndex = 0; el.title = 'Abrir'; el.onclick = () => go(k); el.onkeydown = (e) => { if (e.key === 'Enter') go(k); }; return el; };
   return h('div',
     h('div', { class: 'kpis' },
-      kpi('Viaturas', String(V.length), `${moved.length} andaram no período`),
-      kpi('Km percorridos', num(km, 0), `${num(V.reduce((s, v) => s + v.trips, 0), 0)} viagens`),
-      kpi('Litros abastecidos', num(litres, 0), 'detetados pela centralina'),
-      kpi('Consumo médio (L/100 km)', kmL ? num((lL / kmL) * 100, 1) : '—', `${withL.length} viaturas com dados`),
-      kpi(`Paradas há +${d.stopH} h`, String(stopped.length), stopped.filter((v) => v.silentH > d.stopH).length ? `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina` : 'todas com sinal', stopped.length ? 'bad' : '')),
+      kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram · ${num(km, 0)} km`),
+      kpiGo('viaturas', 'Consumo médio (L/100 km)', kmL ? num((lL / kmL) * 100, 1) : '—', `${withL.length} viaturas com dados`),
+      kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
+      kpiGo('semcartao', 'Viagens sem cartão', String(NC.total), `${ncPct}% das viagens · ${num(NC.km, 0)} km`, NC.total ? 'bad' : ''),
+      kpiGo('paradas', `Paradas há +${d.stopH} h`, String(stopped.length), stopped.filter((v) => v.silentH > d.stopH).length ? `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina` : 'todas com sinal', stopped.length ? 'bad' : '')),
     fillNote,
-    stopped.length ? h('section', { class: 'panel fvsec' },
-      h('h2', `Viaturas paradas há mais de ${d.stopH} horas`),
-      h('p', { class: 'muted small' }, '«Sem sinal» quer dizer que a centralina também não comunica: pode ser bateria, avaria do equipamento ou viatura numa garagem sem rede.'),
-      table(['Viatura', 'Parada há', 'Última viagem', 'Estado', 'Onde está', ''], stopped.map((v) => h('tr',
-        h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')),
-        td(hoursLabel(v.stoppedH)), td(v.lastMove ? fleetWhen(new Date(v.lastMove)) : '—'),
-        h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('ok', 'com sinal')),
-        h('td', { class: 'small' }, v.addr || '—'),
-        h('td', v.lastMove ? h('button', { class: 'btn sm', type: 'button', title: 'Rota do último dia em que andou', onclick: () => openRoute(v, isoDay(new Date(v.lastMove))) }, 'Rota') : null))))) : null,
-    h('section', { class: 'panel fvsec' },
-      h('h2', 'Ranking de consumo'),
-      h('p', { class: 'muted small' }, 'Ordenado por L/100 km, calculado de depósito a depósito: litros abastecidos depois do 1.º abastecimento ÷ km do conta-quilómetros entre o 1.º e o último. Precisa de 2 abastecimentos no período (escolha 30 dias para valores mais fiáveis). * = algum abastecimento com leitura pouco precisa. Clique numa viatura para ver a rota. «Acima do limite» = % do tempo a conduzir acima do limite da estrada.'),
-      rank));
+    h('div', { class: 'toolbar fvtabs' }, seg(FV_TABS.map(([k, l]) => [k, tabLbl[k] ?? l]), tab, go)),
+    h('section', { class: 'panel fvsec' }, pane));
 }
 
 /** Rota de uma viatura: dia / semana / período, mapa com o percurso e lista das viagens. */
@@ -1412,12 +1478,14 @@ function fleetRoute(box, v, day, from, to) {
     }
     const T = r.trips, km = T.reduce((s, t) => s + t.km, 0), mx = Math.max(0, ...T.map((t) => t.max ?? 0));
     const drv = T.reduce((s, t) => s + Math.max(0, t.secs - t.idle), 0) / 3600;
-    info.textContent = T.length ? `${T.length} viagens · ${num(km, 0)} km · velocidade média ${drv > 0.05 ? Math.round(km / drv) : '—'} km/h · pico ${mx || '—'} km/h · ${over.length ? `${overShare}% do percurso acima do limite (a vermelho)` : 'sem excessos registados'}` : 'Sem viagens neste período.';
+    const nc = T.filter((t) => !t.driver).length;
+    info.textContent = T.length ? `${T.length} viagens${nc ? ` (${nc} sem cartão)` : ''} · ${num(km, 0)} km · velocidade média ${drv > 0.05 ? Math.round(km / drv) : '—'} km/h · pico ${mx || '—'} km/h · ${over.length ? `${overShare}% do percurso acima do limite (a vermelho)` : 'sem excessos registados'}` : 'Sem viagens neste período.';
     const dur = (s) => `${Math.floor(s / 3600) ? `${Math.floor(s / 3600)} h ` : ''}${Math.round((s % 3600) / 60)} min`;
-    list.replaceChildren(T.length ? table(['Início', 'Fim', 'Duração', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'De → Para'],
+    list.replaceChildren(T.length ? table(['Início', 'Fim', 'Duração', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'Motorista', 'De → Para'],
       T.map((t, i) => h('tr', { class: 'link', title: 'Mostrar esta viagem no mapa', onclick: () => { const pl = tripLines.get(i); if (pl) { m.fitBounds(pl.getBounds().pad(0.2)); tripLines.forEach((x) => x.setStyle({ color: x === pl ? '#f59e0b' : '#2563eb' })); pl.bringToFront(); } } },
         td(fleetWhen(new Date(t.start))), td(t.end ? new Date(t.end).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) : '—'), td(dur(t.secs)),
         td(num(t.km, 1), true), h('td', { class: `n${t.max >= 140 ? ' fvbad' : t.max >= 120 ? ' fvwarn' : ''}` }, t.max == null ? '—' : `${t.max} km/h`),
+        h('td', t.driver ? t.driver : chip('bad', 'sem cartão')),
         h('td', { class: 'small' }, `${t.from || '—'} → ${t.to || '—'}`)))) : null);
   };
   box.replaceChildren(h('section', { class: 'panel fvsec fvroute' },

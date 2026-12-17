@@ -1,14 +1,20 @@
-// Rastreio de viaturas (página #/rastreioviaturas): consumo, velocidades, viaturas paradas e rotas, a partir da Cartrack.
-// Só leitura na Cartrack. Viagens e pontos da rota pedem-se na hora (rápido); os abastecimentos detetados pela
-// centralina só se podem pedir 1 dia de cada vez (~20 s por dia), por isso ficam copiados em fleet_fills.
-// RGPD: nunca se guarda nem se envia o condutor; tudo é por viatura (matrícula).
+// Rastreio de viaturas (página #/rastreioviaturas): consumo, velocidades, motoristas, viagens sem cartão, paradas e rotas.
+// Só leitura na Cartrack. Tudo fica guardado na base de dados por dia (UTC), para não pedir de novo a cada clique:
+//  - dia fechado (acabou há mais de 3 h) e já copiado depois de fechar → nunca mais se pede;
+//  - dia em curso → volta a pedir-se no máximo a cada 15 min (ou com «Atualizar agora»).
+// Viagens (GET /trips, ~1 s por dia) e pontos da rota (GET /vehicles/{matrícula}/events) copiam-se na hora;
+// os abastecimentos da centralina (GET /fuel/fills, só 1 dia por pedido, ~20 s) copiam-se em segundo plano.
+// Motoristas: só o nome do cartão de condutor que vem em cada viagem (nunca telefone, carta, e-mail…). Só master e gestores.
 import { ctGet, fleetStatus, fixText } from './cartrack.js';
 
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 const DAY = 864e5;
-export const STOP_H = 48; // «parada» = sem andar há mais de 48 h
-const MAX_RANGE_D = 92;   // ranking: até ~3 meses
-const MAX_ROUTE_D = 31;   // rota: até 1 mês de pontos
+export const STOP_H = 48;        // «parada» = sem andar há mais de 48 h
+export const FRESH_MIN = 15;     // dia em curso: copia de novo no máximo a cada 15 min
+const CLOSE_MS = 3 * 36e5;       // um dia conta como fechado 3 h depois de acabar (viagens que passam a meia-noite)
+const MAX_RANGE_D = 92;          // resumo: até ~3 meses
+const MAX_ROUTE_D = 31;          // rota: até 1 mês de pontos
+const NO_CARD_MAX = 3000;        // viagens sem cartão enviadas ao navegador (as mais recentes)
 
 const pad = (n) => String(n).padStart(2, '0');
 /** Data → texto UTC no formato da Cartrack: «AAAA-MM-DD hh:mm:ss». */
@@ -17,6 +23,7 @@ const ct = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.get
 export const iso = (t) => { if (!t) return null; const d = new Date(String(t).replace(' ', 'T').replace(/\+00(:?00)?$/, 'Z')); return Number.isNaN(+d) ? null : d.toISOString(); };
 const nz = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 export const plateKey = (t) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const r1 = (x) => Math.round(x * 10) / 10;
 
 /** Período pedido pelo navegador (ISO). Valida e limita. */
 export function range(q, maxDays) {
@@ -40,89 +47,137 @@ async function pages(path, max = 40) {
   return out;
 }
 
-// ---------- viagens (memória 5 min por período) ----------
-const tripCache = new Map();
-async function trips(from, to, plate = null) {
-  const key = `${plate ?? '*'}|${+from}|${+to}`;
-  const hit = tripCache.get(key);
-  if (hit && Date.now() - hit.at < (+to - +from > 20 * DAY ? 15 : 5) * 60e3) return hit.rows;
-  const path = `/trips${plate ? `/${encodeURIComponent(plate)}` : ''}?start_timestamp=${encodeURIComponent(ct(from))}&end_timestamp=${encodeURIComponent(ct(to))}`;
-  const rows = (await pages(path)).map((t) => ({
-    id: t.trip_id, vid: t.vehicle_id, plate: t.registration ?? '',
-    start: iso(t.start_timestamp), end: iso(t.end_timestamp),
-    secs: nz(t.trip_duration_seconds) ?? 0, idle: nz(t.idle_time_seconds) ?? 0,
-    km: (nz(t.trip_distance) ?? 0) / 1000, max: nz(t.max_speed),
-    speeding: nz(t.road_speeding_duration_seconds) ?? 0, // segundos acima do limite da estrada
-    harsh:(nz(t.harsh_braking_events) ?? 0) + (nz(t.harsh_acceleration_events) ?? 0) + (nz(t.harsh_cornering_events) ?? 0),
-    from: fixText(t.start_location), to: fixText(t.end_location),
-    a: t.start_coordinates ? [nz(t.start_coordinates.latitude), nz(t.start_coordinates.longitude)] : null,
-    b: t.end_coordinates ? [nz(t.end_coordinates.latitude), nz(t.end_coordinates.longitude)] : null,
-  })).filter((t) => t.start);
-  if (tripCache.size > 50) tripCache.clear();
-  tripCache.set(key, { at: Date.now(), rows });
-  return rows;
-}
-
-// ---------- abastecimentos (cópia na base de dados, 1 dia UTC por pedido) ----------
+// ---------- controlo da cópia por dia ----------
 const dayOf = (d) => d.toISOString().slice(0, 10);
 const daysIn = (from, to) => { const out = []; for (let t = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()); t < +to; t += DAY) out.push(dayOf(new Date(t))); return out; };
-const sync = { running: false, queue: [], error: null, done: 0 };
+const dayEnd = (day) => +new Date(`${day}T00:00:00Z`) + DAY;
+/** Precisa de copiar? Dia fechado já copiado depois de fechar: nunca. Dia em curso: se a cópia tiver mais de 15 min (ou se forçar). */
+async function needs(db, kind, day, force) {
+  const row = await db.get('SELECT synced_at FROM fleet_sync WHERE kind=? AND day=?', [kind, day]);
+  if (!row) return true;
+  const at = +new Date(row.synced_at);
+  if (at >= dayEnd(day) + CLOSE_MS) return false;
+  return force || Date.now() - at > FRESH_MIN * 60e3;
+}
+const mark = (db, kind, day) => db.run('INSERT OR REPLACE INTO fleet_sync(kind, day, synced_at) VALUES (?,?,?)', [kind, day, new Date().toISOString()]);
+/** Vários INSERT de uma vez (uma só ida à base de dados; importante no Turso). */
+async function writeBatch(db, stmts) {
+  if (db.client?.batch) { if (stmts.length) await db.client.batch(stmts, 'write'); return; }
+  for (const x of stmts) await db.run(x.sql, x.args);
+}
+const inflight = new Map(); // a mesma cópia pedida duas vezes ao mesmo tempo corre uma só vez
+const once = (key, fn) => { if (!inflight.has(key)) inflight.set(key, fn().finally(() => inflight.delete(key))); return inflight.get(key); };
 
-async function syncDay(db, day) {
+// ---------- viagens ----------
+const driverOf = (t) => {
+  const id = t.driver_id ? String(t.driver_id) : null, tag = t.identification_tag_id ? String(t.identification_tag_id) : null;
+  const name = fixText(`${t.driver_name ?? ''} ${t.driver_surname ?? ''}`.replace(/\s+/g, ' ').trim());
+  if (!id && !tag) return { id: null, name: null };
+  return { id: id ?? `tag:${tag}`, name: name || (t.driver_tag_description ? `Cartão ${fixText(t.driver_tag_description)}` : 'Motorista sem nome na Cartrack') };
+};
+async function syncTripsDay(db, day) {
+  const a = new Date(`${day}T00:00:00Z`), b = new Date(+a + DAY);
+  const rows = await pages(`/trips?start_timestamp=${encodeURIComponent(ct(a))}&end_timestamp=${encodeURIComponent(ct(b))}`);
+  const stmts = [{ sql: 'DELETE FROM fleet_trips WHERE day=?', args: [day] }];
+  for (const t of rows) {
+    const start = iso(t.start_timestamp);
+    if (!start || t.trip_id == null) continue;
+    const d = driverOf(t);
+    stmts.push({ sql: `INSERT OR REPLACE INTO fleet_trips(id, day, plate, start, end_at, secs, idle, km, max, speeding, harsh, from_addr, to_addr, a_lat, a_lng, b_lat, b_lng, driver_id, driver)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, args: [
+      t.trip_id, day, t.registration ?? '', start, iso(t.end_timestamp),
+      nz(t.trip_duration_seconds) ?? 0, nz(t.idle_time_seconds) ?? 0, (nz(t.trip_distance) ?? 0) / 1000, nz(t.max_speed),
+      nz(t.road_speeding_duration_seconds) ?? 0, // segundos acima do limite da estrada (as «road_speeding_events» contam leituras)
+      (nz(t.harsh_braking_events) ?? 0) + (nz(t.harsh_acceleration_events) ?? 0) + (nz(t.harsh_cornering_events) ?? 0),
+      fixText(t.start_location), fixText(t.end_location),
+      nz(t.start_coordinates?.latitude), nz(t.start_coordinates?.longitude), nz(t.end_coordinates?.latitude), nz(t.end_coordinates?.longitude),
+      d.id, d.name] });
+  }
+  await writeBatch(db, stmts);
+  await mark(db, 'trips', day);
+}
+/** Garante as viagens copiadas para os dias do período (na hora: ~1 s por dia em falta). */
+async function ensureTrips(db, from, to, force) {
+  let pulled = 0;
+  for (const day of daysIn(from, to)) {
+    if (await needs(db, 'trips', day, force)) { await once(`trips|${day}`, () => syncTripsDay(db, day)); pulled++; }
+  }
+  return pulled;
+}
+const tripRow = (t) => ({
+  id: t.id, plate: t.plate, start: t.start, end: t.end_at, secs: t.secs, idle: t.idle, km: t.km, max: t.max, speeding: t.speeding, harsh: t.harsh,
+  from: t.from_addr, to: t.to_addr, a: t.a_lat == null ? null : [t.a_lat, t.a_lng], b: t.b_lat == null ? null : [t.b_lat, t.b_lng],
+  driverId: t.driver_id, driver: t.driver,
+});
+
+// ---------- abastecimentos (segundo plano) ----------
+const sync = { running: false, queue: [], error: null };
+async function syncFillsDay(db, day) {
   const a = new Date(`${day}T00:00:00Z`), b = new Date(+a + DAY);
   const rows = await pages(`/fuel/fills?start_timestamp=${encodeURIComponent(ct(a))}&end_timestamp=${encodeURIComponent(ct(b))}`, 5);
-  await db.run('DELETE FROM fleet_fills WHERE at >= ? AND at < ?', [a.toISOString(), b.toISOString()]);
+  const stmts = [{ sql: 'DELETE FROM fleet_fills WHERE at >= ? AND at < ?', args: [a.toISOString(), b.toISOString()] }];
   for (const f of rows) {
     const at = iso(f.fill_timestamp), l = nz(f.fill_amount_litres);
     if (!at || l == null || !f.registration) continue;
-    await db.run('INSERT OR REPLACE INTO fleet_fills(plate, at, litres, odometer, accurate, vehicle_id) VALUES (?,?,?,?,?,?)',
-      [f.registration, at, Math.round(l * 100) / 100, nz(f.fill_odometer), f.accurate === false ? 0 : 1, nz(f.vehicle_id)]);
+    stmts.push({ sql: 'INSERT OR REPLACE INTO fleet_fills(plate, at, litres, odometer, accurate, vehicle_id) VALUES (?,?,?,?,?,?)',
+      args: [f.registration, at, Math.round(l * 100) / 100, nz(f.fill_odometer), f.accurate === false ? 0 : 1, nz(f.vehicle_id)] });
   }
-  // dias já fechados (antes de ontem, UTC) não mudam: ficam marcados e não se pedem de novo
-  if (+b < Date.now() - DAY) await db.run('INSERT OR REPLACE INTO fleet_days(day, synced_at) VALUES (?,?)', [day, new Date().toISOString()]);
+  await writeBatch(db, stmts);
+  await mark(db, 'fills', day);
 }
-async function runSync(db) {
+async function runFills(db) {
   if (sync.running) return;
   sync.running = true; sync.error = null;
-  try {
-    while (sync.queue.length) { const d = sync.queue[0]; await syncDay(db, d); sync.queue.shift(); sync.done++; }
-  } catch (e) { sync.error = e.message; sync.queue = []; } finally { sync.running = false; }
+  try { while (sync.queue.length) { await syncFillsDay(db, sync.queue[0]); sync.queue.shift(); } }
+  catch (e) { sync.error = e.message; sync.queue = []; } finally { sync.running = false; }
 }
-/** Põe na fila os dias do período ainda sem cópia (e os 2 últimos dias, que ainda podem mudar). */
-async function ensureFills(db, from, to) {
-  const days = daysIn(from, to);
-  const have = new Set((await db.all('SELECT day FROM fleet_days WHERE day >= ? AND day <= ?', [days[0], days.at(-1)])).map((r) => r.day));
-  const recent = Date.now() - 2 * DAY;
-  const lastPulled = sync.recentAt ?? 0;
-  const want = days.filter((d) => !have.has(d) && (new Date(`${d}T00:00:00Z`) < recent || Date.now() - lastPulled > 30 * 60e3));
-  if (want.some((d) => new Date(`${d}T00:00:00Z`) >= recent)) sync.recentAt = Date.now();
+async function ensureFills(db, from, to, force) {
+  const want = [];
+  for (const day of daysIn(from, to)) if (await needs(db, 'fills', day, force)) want.push(day);
   for (const d of want.reverse()) if (!sync.queue.includes(d)) sync.queue.push(d); // mais recentes primeiro
-  if (sync.queue.length) runSync(db); // em segundo plano
-  return { pending: sync.queue.length, running: sync.running, error: sync.error };
+  if (sync.queue.length) runFills(db); // em segundo plano
+  return { pending: sync.queue.length, error: sync.error };
 }
+/** Só para os testes: espera que a cópia dos abastecimentos acabe. */
+export const fillsIdle = async () => { while (sync.running || inflight.size) await new Promise((r) => setTimeout(r, 20)); };
 
-// ---------- resumo por viatura ----------
+// ---------- resumo ----------
 export async function fleetSummary(db, q) {
   const { from, to } = range(q, MAX_RANGE_D);
-  const [status, list] = await Promise.all([fleetStatus(), trips(from, to)]);
-  // última vez que cada viatura andou: viagens dos últimos 30 dias (independente do período escolhido)
-  const recent = +to - +from >= 30 * DAY - 36e5 && +to > Date.now() - 60e3 ? list : await trips(new Date(Date.now() - 30 * DAY), new Date());
-  const lastMove = new Map();
-  for (const t of recent) { const k = plateKey(t.plate); if (!lastMove.has(k) || t.end > lastMove.get(k)) lastMove.set(k, t.end); }
-  const syncState = await ensureFills(db, from, to);
+  const force = q.refresh === '1';
+  const last30 = new Date(Date.now() - 30 * DAY);
+  const status = await fleetStatus();
+  // viagens do período e dos últimos 30 dias (para saber há quanto tempo cada viatura está parada)
+  await ensureTrips(db, from < last30 ? from : last30, new Date(Math.max(+to, Date.now())), force);
+  const fillState = await ensureFills(db, from, to, force);
+  const list = (await db.all('SELECT * FROM fleet_trips WHERE start >= ? AND start < ? ORDER BY start', [from.toISOString(), to.toISOString()])).map(tripRow);
+  const lastMove = new Map((await db.all('SELECT plate, MAX(COALESCE(end_at, start)) AS t FROM fleet_trips WHERE start >= ? GROUP BY plate', [last30.toISOString()])).map((r) => [plateKey(r.plate), r.t]));
   const fills = await db.all('SELECT plate, at, litres, accurate, odometer FROM fleet_fills WHERE at >= ? AND at < ? ORDER BY at', [from.toISOString(), to.toISOString()]);
+  const todayRow = await db.get("SELECT MIN(synced_at) AS at FROM fleet_sync WHERE kind='trips' AND day >= ?", [dayOf(new Date(Date.now() - DAY))]);
 
+  // por viatura
+  const blank = (p) => ({ plate: p, model: '', kind: 'car', colour: '', addr: '', lat: null, lng: null, seen: null, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, litres: 0, fills: 0, rough: 0, noCard: 0, noCardKm: 0, drivers: new Set() });
   const by = new Map();
-  for (const v of status.vehicles) by.set(plateKey(v.plate), { plate: v.plate, model: v.model, kind: v.kind, colour: v.colour, addr: fixText(v.addr), lat: v.lat, lng: v.lng, seen: v.at ? iso(v.at) ?? v.at : null, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, litres: 0, fills: 0, rough: 0 });
-  const row = (p) => { const k = plateKey(p); if (!by.has(k)) by.set(k, { plate: p, model: '', kind: 'car', colour: '', addr: '', lat: null, lng: null, seen: null, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, litres: 0, fills: 0, rough: 0 }); return by.get(k); };
+  for (const v of status.vehicles) by.set(plateKey(v.plate), { ...blank(v.plate), model: v.model, kind: v.kind, colour: v.colour, addr: fixText(v.addr), lat: v.lat, lng: v.lng, seen: v.at ? iso(v.at) ?? v.at : null });
+  const row = (p) => { const k = plateKey(p); if (!by.has(k)) by.set(k, blank(p)); return by.get(k); };
+  // por motorista
+  const drv = new Map();
+  const noCard = [];
   for (const t of list) {
     const r = row(t.plate);
     r.km += t.km; r.secs += t.secs; r.idle += t.idle; r.trips++; r.speeding += t.speeding; r.harsh += t.harsh;
     if (t.max != null && (r.max == null || t.max > r.max)) r.max = t.max;
+    if (!t.driverId) { r.noCard++; r.noCardKm += t.km; noCard.push(t); continue; }
+    r.drivers.add(t.driverId);
+    if (!drv.has(t.driverId)) drv.set(t.driverId, { id: t.driverId, name: t.driver, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, plates: new Map(), last: null });
+    const d = drv.get(t.driverId);
+    d.km += t.km; d.secs += t.secs; d.idle += t.idle; d.trips++; d.speeding += t.speeding; d.harsh += t.harsh;
+    if (t.max != null && (d.max == null || t.max > d.max)) d.max = t.max;
+    d.plates.set(t.plate, (d.plates.get(t.plate) ?? 0) + t.km);
+    if (!d.last || t.start > d.last) d.last = t.start;
   }
   for (const f of fills) { const r = row(f.plate); r.litres += f.litres; r.fills++; if (!f.accurate) r.rough++; (r.list ??= []).push(f); }
   // consumo «de depósito a depósito»: litros dos abastecimentos a seguir ao primeiro ÷ km do conta-quilómetros entre o primeiro e o último
-  // (não depende de quando calhou o abastecimento dentro do período). Precisa de 2 abastecimentos e de pelo menos 100 km entre eles.
   const tank = (r) => {
     const L = (r.list ?? []).filter((f) => f.odometer != null);
     if (L.length < 2) return null;
@@ -131,51 +186,73 @@ export async function fleetSummary(db, q) {
     const litres = L.slice(1).reduce((s, f) => s + f.litres, 0);
     return { km, litres, l100: Math.round((litres / km) * 1000) / 10 };
   };
+  const drive = (x) => Math.max(0, x.secs - x.idle);
+  const speedStats = (x) => ({
+    km: r1(x.km), trips: x.trips, driveH: r1(drive(x) / 3600), avg: drive(x) > 180 ? Math.round(x.km / (drive(x) / 3600)) : null, max: x.max, harsh: x.harsh,
+    harsh100: x.km >= 1 ? r1((x.harsh / x.km) * 100) : null,
+    overMin: Math.round(x.speeding / 60), overPct: drive(x) > 0 ? r1((x.speeding / Math.max(1, drive(x))) * 100) : null,
+  });
 
   const now = Date.now();
   const vehicles = [...by.values()].map((r) => {
-    const drive = Math.max(0, r.secs - r.idle) / 3600;
     const lm = lastMove.get(plateKey(r.plate)) ?? null;
     const stoppedH = lm ? (now - +new Date(lm)) / 36e5 : null; // null = não andou nos últimos 30 dias
     const silentH = r.seen ? (now - +new Date(r.seen)) / 36e5 : null;
+    const t = tank(r);
     return {
-      plate: r.plate, model: r.model, kind: r.kind, colour: r.colour, addr: r.addr, lat: r.lat, lng: r.lng,
-      km: Math.round(r.km * 10) / 10, trips: r.trips, driveH: Math.round(drive * 10) / 10, idleH: Math.round((r.idle / 3600) * 10) / 10,
-      litres: Math.round(r.litres * 10) / 10, fills: r.fills, roughFills: r.rough,
-      ...(() => { const t = tank(r); return { l100: t?.l100 ?? null, tankKm: t ? Math.round(t.km) : null, tankL: t ? Math.round(t.litres * 10) / 10 : null }; })(),
-      avg: drive > 0.05 ? Math.round(r.km / drive) : null, max: r.max, harsh: r.harsh,
-      overMin: Math.round(r.speeding / 60), overPct: r.secs - r.idle > 0 ? Math.round((r.speeding / Math.max(1, r.secs - r.idle)) * 1000) / 10 : null,
+      plate: r.plate, model: r.model, kind: r.kind, colour: r.colour, addr: r.addr, lat: r.lat, lng: r.lng, ...speedStats(r),
+      idleH: r1(r.idle / 3600), litres: r1(r.litres), fills: r.fills, roughFills: r.rough,
+      l100: t?.l100 ?? null, tankKm: t ? Math.round(t.km) : null, tankL: t ? r1(t.litres) : null,
+      noCard: r.noCard, noCardKm: r1(r.noCardKm), drivers: r.drivers.size,
       lastMove: lm, stoppedH: stoppedH == null ? null : Math.round(stoppedH), lastSignal: r.seen, silentH: silentH == null ? null : Math.round(silentH),
     };
   });
-  return { from: from.toISOString(), to: to.toISOString(), stopH: STOP_H, vehicles, fills: { ...syncState, rows: fills.length } };
+  const drivers = [...drv.values()].map((d) => ({
+    id: d.id, name: d.name, ...speedStats(d), last: d.last,
+    plates: [...d.plates.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p),
+  }));
+  noCard.sort((a, b) => (a.start < b.start ? 1 : -1));
+  return {
+    from: from.toISOString(), to: to.toISOString(), stopH: STOP_H, freshMin: FRESH_MIN,
+    updatedAt: todayRow?.at ?? null,
+    vehicles, drivers,
+    noCard: { total: noCard.length, km: r1(noCard.reduce((s, t) => s + t.km, 0)), trips: noCard.slice(0, NO_CARD_MAX).map(({ driverId, driver, a, b, ...t }) => t) },
+    tripsTotal: list.length,
+    fills: { ...fillState, rows: fills.length },
+  };
 }
 
-// ---------- rota de uma viatura ----------
-export async function fleetRoute(q) {
+// ---------- rota de uma viatura (pontos guardados por matrícula e dia) ----------
+async function syncPointsDay(db, plate, day) {
+  const a = new Date(`${day}T00:00:00Z`), b = new Date(+a + DAY);
+  const rows = await pages(`/vehicles/${encodeURIComponent(plate)}/events?start_timestamp=${encodeURIComponent(ct(a))}&end_timestamp=${encodeURIComponent(ct(b))}`, 10);
+  const pts = [];
+  for (const e of rows) {
+    const la = nz(e.latitude), lo = nz(e.longitude);
+    if (la == null || lo == null || (la === 0 && lo === 0)) continue;
+    pts.push([Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5, nz(e.speed) ?? 0, iso(e.event_ts), e.road_speeding === true ? 1 : 0, nz(e.road_speed)]);
+  }
+  pts.sort((x, y) => (x[3] < y[3] ? -1 : 1));
+  await db.run('INSERT OR REPLACE INTO fleet_points(plate, day, data) VALUES (?,?,?)', [plateKey(plate), day, JSON.stringify(pts)]);
+  await mark(db, `pts:${plateKey(plate)}`, day);
+}
+export async function fleetRoute(db, q) {
   const plate = String(q.plate ?? '').trim();
   if (!plate) throw fail(422, 'Indique a matrícula.');
   const { from, to } = range(q, MAX_ROUTE_D);
-  const list = await trips(from, to, plate);
+  const force = q.refresh === '1';
+  await ensureTrips(db, from, to, force);
+  const k = plateKey(plate), days = daysIn(from, to);
+  for (const day of days) if (await needs(db, `pts:${k}`, day, force)) await once(`pts|${k}|${day}`, () => syncPointsDay(db, plate, day));
+  const fromI = from.toISOString(), toI = to.toISOString();
   const pts = [];
-  // pontos por dia (cada pedido até 1000 pontos por página)
-  for (let a = +from; a < +to; a += DAY) {
-    const b = Math.min(+to, a + DAY);
-    const rows = await pages(`/vehicles/${encodeURIComponent(plate)}/events?start_timestamp=${encodeURIComponent(ct(new Date(a)))}&end_timestamp=${encodeURIComponent(ct(new Date(b)))}`, 10);
-    for (const e of rows) {
-      const la = nz(e.latitude), lo = nz(e.longitude);
-      if (la == null || lo == null || (la === 0 && lo === 0)) continue;
-      pts.push([Math.round(la * 1e5) / 1e5, Math.round(lo * 1e5) / 1e5, nz(e.speed) ?? 0, iso(e.event_ts), e.road_speeding === true ? 1 : 0, nz(e.road_speed)]);
-    }
+  for (const r of await db.all(`SELECT data FROM fleet_points WHERE plate=? AND day IN (${days.map(() => '?').join(',')}) ORDER BY day`, [k, ...days])) {
+    for (const p of JSON.parse(r.data)) if (p[3] >= fromI && p[3] < toI) pts.push(p);
   }
-  pts.sort((x, y) => (x[3] < y[3] ? -1 : 1));
   // muitos pontos: reduz (mantém sempre os de excesso de velocidade)
   const MAX = 12000;
   const step = Math.ceil(pts.length / MAX);
   const points = step > 1 ? pts.filter((p, i) => i % step === 0 || p[4]) : pts;
-  return {
-    plate, from: from.toISOString(), to: to.toISOString(),
-    trips: list.sort((x, y) => (x.start < y.start ? -1 : 1)).map(({ vid, ...t }) => t),
-    points,
-  };
+  const list = (await db.all('SELECT * FROM fleet_trips WHERE start >= ? AND start < ? ORDER BY start', [fromI, toI])).filter((t) => plateKey(t.plate) === k).map(tripRow);
+  return { plate, from: fromI, to: toI, trips: list.map(({ a, b, ...t }) => t), points };
 }

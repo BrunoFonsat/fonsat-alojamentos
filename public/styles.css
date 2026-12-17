@@ -396,3 +396,11 @@ td.fvbad{color:#dc2626;font-weight:700}
 .fvroute .head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 @media (max-width:560px){.fvmap{height:320px}}
 .dup-choice { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.fv .kpi.link{cursor:pointer}
+.fv .kpi.link:hover{border-color:var(--acc)}
+.fvtabs{margin-top:10px}
+.fvq{min-width:260px}
+tr.fvmore td{background:var(--panel-2)}
+tr.fvmore .btn{margin:2px 4px 2px 0}
+.fvgroups details{margin:8px 0}
+.fvgroups summary{cursor:pointer}

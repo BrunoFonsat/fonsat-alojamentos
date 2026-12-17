@@ -91,7 +91,16 @@ CREATE INDEX IF NOT EXISTS house_files_house ON house_files(house_id);
 -- Cartrack: cópia local dos abastecimentos detetados pela centralina (a API só dá 1 dia por pedido e é lenta)
 CREATE TABLE IF NOT EXISTS fleet_fills(plate TEXT NOT NULL, at TEXT NOT NULL, litres REAL NOT NULL, odometer REAL, accurate INTEGER NOT NULL DEFAULT 1, vehicle_id INTEGER, PRIMARY KEY(plate, at));
 CREATE INDEX IF NOT EXISTS fleet_fills_at ON fleet_fills(at);
-CREATE TABLE IF NOT EXISTS fleet_days(day TEXT PRIMARY KEY, synced_at TEXT NOT NULL);
+-- cópia por dia (UTC): kind = 'trips' | 'fills' | 'pts:<MATRÍCULA>'; dia fechado copiado depois de fechar não se pede de novo
+CREATE TABLE IF NOT EXISTS fleet_sync(kind TEXT NOT NULL, day TEXT NOT NULL, synced_at TEXT NOT NULL, PRIMARY KEY(kind, day));
+-- viagens da Cartrack (motorista = só o id e o nome do cartão de condutor; vazio = viagem sem cartão)
+CREATE TABLE IF NOT EXISTS fleet_trips(id INTEGER PRIMARY KEY, day TEXT NOT NULL, plate TEXT NOT NULL, start TEXT NOT NULL, end_at TEXT,
+  secs REAL NOT NULL DEFAULT 0, idle REAL NOT NULL DEFAULT 0, km REAL NOT NULL DEFAULT 0, max REAL, speeding REAL NOT NULL DEFAULT 0, harsh INTEGER NOT NULL DEFAULT 0,
+  from_addr TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '', a_lat REAL, a_lng REAL, b_lat REAL, b_lng REAL, driver_id TEXT, driver TEXT);
+CREATE INDEX IF NOT EXISTS fleet_trips_day ON fleet_trips(day);
+CREATE INDEX IF NOT EXISTS fleet_trips_start ON fleet_trips(start);
+-- pontos da rota por matrícula e dia (JSON: [lat, lng, km/h, hora, acima do limite 0/1, limite])
+CREATE TABLE IF NOT EXISTS fleet_points(plate TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(plate, day));
 `;
 
 /** Património (bens nos alojamentos), investimentos (obras) e carências de renda. */

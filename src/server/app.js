@@ -1250,7 +1250,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (m === 'GET' && (p === '/api/frota/resumo' || p === '/api/frota/rota')) {
       if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
       const q = Object.fromEntries(u0.searchParams);
-      try { return send(res, 200, p.endsWith('resumo') ? await fleetSummary(db, q) : await fleetRoute(q)); } catch (e) { throw new HttpError(e.status || 502, e.message); }
+      try { return send(res, 200, p.endsWith('resumo') ? await fleetSummary(db, q) : await fleetRoute(db, q)); } catch (e) { throw new HttpError(e.status || 502, e.message); }
     }
     if (m === 'GET' && (p === '/api/excel/modelo' || p === '/api/excel/exportar')) {
       const day = new Date().toISOString().slice(0, 10);
