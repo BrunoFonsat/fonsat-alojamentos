@@ -6,7 +6,7 @@
 // os abastecimentos da centralina (GET /fuel/fills, só 1 dia por pedido, ~20 s) copiam-se em segundo plano.
 // Motoristas: só o nome do cartão de condutor que vem em cada viagem (nunca telefone, carta, e-mail…). Só master e gestores.
 import { ctGet, fleetStatus, fixText } from './cartrack.js';
-import { alertConfig, offHours } from './alertas.js';
+import { alertConfig, offWindows } from './alertas.js';
 
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 const DAY = 864e5;
@@ -192,7 +192,7 @@ export async function fleetSummary(db, q) {
   const fills = await db.all('SELECT plate, at, litres, accurate, odometer FROM fleet_fills WHERE at >= ? AND at < ? ORDER BY at', [from.toISOString(), to.toISOString()]);
   const todayRow = await db.get("SELECT MIN(synced_at) AS at FROM fleet_sync WHERE kind='trips' AND day >= ?", [dayOf(new Date(Date.now() - DAY))]);
   const cfg = await alertConfig(db);
-  const night = cfg.fora_horas.params;
+  const wins = cfg.fora_horas.params.windows ?? [];
 
   // por viatura
   const blank = (p) => ({ plate: p, model: '', kind: 'car', colour: '', addr: '', lat: null, lng: null, seen: null, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, litres: 0, fills: 0, rough: 0, noCard: 0, noCardKm: 0, night: 0, nightKm: 0, drivers: new Set() });
@@ -201,12 +201,13 @@ export async function fleetSummary(db, q) {
   const row = (p) => { const k = plateKey(p); if (!by.has(k)) by.set(k, blank(p)); return by.get(k); };
   // por motorista
   const drv = new Map();
-  const noCard = [];
+  const noCard = [], offTrips = [];
   for (const t of list) {
     const r = row(t.plate);
     r.km += t.km; r.secs += t.secs; r.idle += t.idle; r.trips++; r.speeding += t.speeding; r.harsh += t.harsh;
     if (t.max != null && (r.max == null || t.max > r.max)) r.max = t.max;
-    if (offHours(t.start, night)) { r.night++; r.nightKm += t.km; }
+    const hit = offWindows(t.start, wins);
+    if (hit.length) { r.night++; r.nightKm += t.km; r.offW ??= wins.map(() => [0, 0]); for (const i of hit) { r.offW[i][0]++; r.offW[i][1] += t.km; } offTrips.push({ ...t, w: hit }); }
     if (!t.driverId) { r.noCard++; r.noCardKm += t.km; noCard.push(t); continue; }
     r.drivers.add(t.driverId);
     if (!drv.has(t.driverId)) drv.set(t.driverId, { id: t.driverId, name: t.driver, km: 0, secs: 0, idle: 0, trips: 0, max: null, speeding: 0, harsh: 0, plates: new Map(), last: null });
@@ -243,7 +244,7 @@ export async function fleetSummary(db, q) {
       plate: r.plate, model: r.model, kind: r.kind, colour: r.colour, addr: r.addr, lat: r.lat, lng: r.lng, ...speedStats(r),
       idleH: r1(r.idle / 3600), litres: r1(r.litres), fills: r.fills, roughFills: r.rough,
       l100: t?.l100 ?? null, tankKm: t ? Math.round(t.km) : null, tankL: t ? r1(t.litres) : null,
-      noCard: r.noCard, noCardKm: r1(r.noCardKm), night: r.night, nightKm: r1(r.nightKm), drivers: r.drivers.size,
+      noCard: r.noCard, noCardKm: r1(r.noCardKm), night: r.night, nightKm: r1(r.nightKm), offW: (r.offW ?? wins.map(() => [0, 0])).map(([n, km]) => [n, r1(km)]), drivers: r.drivers.size,
       lastMove: lm, stoppedH: stoppedH == null ? null : Math.round(stoppedH), lastSignal: r.seen, silentH: silentH == null ? null : Math.round(silentH),
     };
   });
@@ -257,6 +258,8 @@ export async function fleetSummary(db, q) {
     updatedAt: todayRow?.at ?? null,
     vehicles, drivers,
     noCard: { total: noCard.length, km: r1(noCard.reduce((s, t) => s + t.km, 0)), trips: noCard.slice(0, NO_CARD_MAX).map(({ driverId, driver, a, b, ...t }) => t) },
+    // viagens fora de horas (mais recentes primeiro): ao abrir a viatura no alerta mostram-se só as da janela
+    offTrips: { total: offTrips.length, trips: offTrips.sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, NO_CARD_MAX).map(({ driverId, a, b, ...t }) => t) },
     tripsTotal: list.length, tripsPending: tripsLeft,
     fills: { ...fillState, rows: fills.length },
   };

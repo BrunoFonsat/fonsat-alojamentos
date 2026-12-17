@@ -3,7 +3,7 @@
 // regras de km, alertas tratados, catálogo de alertas, extratos importados).
 // Os registos anteriores a este histórico são reconstruídos uma vez a partir do que já estava
 // guardado com data e utilizador (ficam marcados como «reconstruído»: só se conhece o último estado).
-import { alertConfig, ALERT_TYPES } from './alertas.js';
+import { alertConfig, ALERT_TYPES, windowText } from './alertas.js';
 import { cardKey, cardAlias } from './combustivel.js';
 
 const LINK_TXT = { frota: 'viatura da frota', funcionario: 'viatura de funcionário', alugado: 'viatura alugada', nenhum: 'sem viatura' };
@@ -15,6 +15,7 @@ const card = (label, alias) => { const m = /^(\d{6,})-(\d{4})$/.exec(label ?? ''
 const dmy = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
 const linkTxt = (l) => { const car = l.type === 'nenhum' ? '' : `${LINK_TXT[l.type] ?? l.type}${l.plate ? ` ${l.plate}` : ''}`; return l.person ? (car ? `${car} e a ${l.person}` : l.person) : car || LINK_TXT.nenhum; };
 const PARAM_TXT = { kmh: (v) => `${v} km/h`, pct: (v) => `${v}% acima do limite`, minKm: (v) => `mín. ${v} km`, h: (v) => `${v} h`, n: (v) => `${v} viagens`,
+  windows: (v) => (Array.isArray(v) && v.length ? v.map((w) => `${w.name ? `${w.name}: ` : ''}${windowText(w)}`).join('; ') : 'sem alertas'),
   from: (v) => `das ${v}`, to: (v) => `às ${v}`, weekend: (v) => (Number(v) ? 'inclui fim de semana' : 'sem fim de semana'),
   overPct: (v) => `litros a mais ${v}%`, matchH: (v) => `janela ${v} h`, sensorPct: (v) => `deteção mín. ${v}%` };
 const paramsTxt = (key, params) => Object.entries(params ?? {}).map(([k, v]) => (PARAM_TXT[k] ? PARAM_TXT[k](v) : `${k} ${v}`)).join(', ');

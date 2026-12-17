@@ -14,8 +14,8 @@ export const ALERT_TYPES = {
     help: 'A centralina não comunica há mais destas horas (bateria, avaria ou garagem sem rede).' },
   sem_cartao: { label: 'Viagens sem motorista identificado', on: 0, params: { n: 10 }, rules: { n: [1, 1000] },
     help: 'Viaturas com mais do que este número de viagens em que o motorista não passou o identificador da Cartrack, no período.' },
-  fora_horas: { label: 'Condução fora de horas', on: 0, params: { from: '22:00', to: '06:00', weekend: 1 }, rules: { from: 'hora', to: 'hora', weekend: 'bool' },
-    help: 'Viagens que começam neste intervalo (hora de Espanha) e, se marcado, ao fim de semana.' },
+  fora_horas: { label: 'Condução fora de horas', on: 0, params: { windows: [{ name: 'Noite', days: [1, 2, 3, 4, 5, 6, 7], from: '22:00', to: '06:00' }, { name: 'Fim de semana', days: [6, 7], from: '00:00', to: '00:00' }] }, rules: { windows: 'janelas' },
+    help: 'Cada alerta tem os seus dias e horário (hora de Espanha; conta a hora a que a viagem começa). Se passar da meia-noite, pertence ao dia em que começa; «até 00:00» = até à meia-noite; início = fim = dia inteiro. Podem sobrepor-se: a viagem conta em cada um.' },
   quilometragem: { label: 'Quilometragem', on: 1, params: {}, rules: {},
     help: 'Regras «mais de X km em N dias» (definidas mais abaixo).' },
   combustivel: { label: 'Combustível (extrato × centralina)', on: 1, params: { overPct: 15, matchH: 3, sensorPct: 30 }, rules: { overPct: [1, 100], matchH: [1, 24], sensorPct: [1, 100] },
@@ -30,9 +30,30 @@ export async function alertConfig(db) {
     const s = saved.get(key);
     let params = { ...t.params };
     try { if (s?.params) params = { ...params, ...JSON.parse(s.params) }; } catch { /* valores por defeito */ }
+    if (key === 'fora_horas') { // só janelas; o formato antigo gravado (das/às + fins de semana) converte-se
+      let sv = {}; try { sv = s?.params ? JSON.parse(s.params) : {}; } catch { /* por defeito */ }
+      params = { windows: Array.isArray(sv.windows) ? sv.windows : 'from' in sv ? legacyWindows(sv) : t.params.windows };
+    }
     out[key] = { key, label: t.label, help: t.help, on: s ? !!s.on_ : !!t.on, params, defaults: t.params, by: s?.by_user ?? null, at: s?.at ?? null };
   }
   return out;
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+// formato antigo (um intervalo + «fins de semana») → janelas
+function legacyWindows(p) {
+  const out = [{ name: 'Noite', days: [1, 2, 3, 4, 5, 6, 7], from: HHMM.test(p.from) ? p.from : '22:00', to: HHMM.test(p.to) ? p.to : '06:00' }];
+  if (Number(p.weekend ?? 1)) out.push({ name: 'Fim de semana', days: [6, 7], from: '00:00', to: '00:00' });
+  return out;
+}
+function cleanWindows(v) {
+  if (!Array.isArray(v) || v.length > 20) throw fail(422, '«Fora de horas»: no máximo 20 alertas.');
+  return v.map((w, i) => {
+    const days = [...new Set((Array.isArray(w?.days) ? w.days : []).map(Number))].filter((d) => Number.isInteger(d) && d >= 1 && d <= 7).sort((a, b) => a - b);
+    if (!days.length) throw fail(422, `«Fora de horas» ${i + 1}: escolha pelo menos um dia.`);
+    if (!HHMM.test(String(w?.from)) || !HHMM.test(String(w?.to))) throw fail(422, 'Hora inválida (use HH:MM).');
+    return { name: String(w?.name ?? '').trim().slice(0, 40), days, from: String(w.from), to: String(w.to) };
+  });
 }
 
 export async function saveAlertConfig(db, user, body) {
@@ -41,7 +62,8 @@ export async function saveAlertConfig(db, user, body) {
   const params = {};
   for (const [p, rule] of Object.entries(t.rules)) {
     const v = body?.params?.[p] ?? t.params[p];
-    if (rule === 'hora') { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v))) throw fail(422, 'Hora inválida (use HH:MM).'); params[p] = String(v); }
+    if (rule === 'janelas') params[p] = cleanWindows(v);
+    else if (rule === 'hora') { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v))) throw fail(422, 'Hora inválida (use HH:MM).'); params[p] = String(v); }
     else if (rule === 'bool') params[p] = v ? 1 : 0;
     else { const n = Number(v); if (!Number.isFinite(n) || n < rule[0] || n > rule[1]) throw fail(422, `«${t.label}»: valor fora do intervalo (${rule[0]}–${rule[1]}).`); params[p] = n; }
   }
@@ -51,12 +73,25 @@ export async function saveAlertConfig(db, user, body) {
 }
 
 const MADRID = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' });
-/** A viagem começa fora de horas? (hora de Espanha; intervalo pode passar a meia-noite) */
-export function offHours(isoStart, p) {
+const WD = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+const mins = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+/** Em que alertas «fora de horas» cai a viagem (índices das janelas). Hora de Espanha; a janela que passa da meia-noite pertence ao dia em que começa. */
+export function offWindows(isoStart, windows) {
   const parts = Object.fromEntries(MADRID.formatToParts(new Date(isoStart)).map((x) => [x.type, x.value]));
-  if (p.weekend && (parts.weekday === 'Sat' || parts.weekday === 'Sun')) return true;
-  const m = Number(parts.hour) * 60 + Number(parts.minute);
-  const [fh, fm] = p.from.split(':').map(Number), [th, tm] = p.to.split(':').map(Number);
-  const a = fh * 60 + fm, b = th * 60 + tm;
-  return a <= b ? m >= a && m < b : m >= a || m < b;
+  const day = WD[parts.weekday], prev = day === 1 ? 7 : day - 1, m = Number(parts.hour) * 60 + Number(parts.minute);
+  const out = [];
+  (windows ?? []).forEach((w, i) => {
+    const a = mins(w.from), b = mins(w.to), has = (d) => w.days.includes(d);
+    const hit = a < b ? has(day) && m >= a && m < b : (has(day) && m >= a) || (has(prev) && m < b);
+    if (hit) out.push(i);
+  });
+  return out;
+}
+const DAY_TXT = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+/** «Sex–Dom 00:00–03:00», «Todos os dias 22:00–06:00», «Sáb, Dom dia inteiro». */
+export function windowText(w) {
+  const d = [...w.days].sort((a, b) => a - b), runs = [];
+  for (const x of d) { const r = runs.at(-1); if (r && x === r[1] + 1) r[1] = x; else runs.push([x, x]); }
+  const days = d.length === 7 ? 'Todos os dias' : runs.map(([a, b]) => (a === b ? DAY_TXT[a] : b === a + 1 ? `${DAY_TXT[a]}, ${DAY_TXT[b]}` : `${DAY_TXT[a]}–${DAY_TXT[b]}`)).join(', ');
+  return `${days} ${w.from === w.to ? 'dia inteiro' : `${w.from}–${w.to === '00:00' ? '24:00' : w.to}`}`;
 }

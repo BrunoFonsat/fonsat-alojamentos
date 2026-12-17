@@ -1357,6 +1357,16 @@ function fleetSide(el, route, foot) {
     foot);
   fvBadges();
 }
+// morada curta: sem país nem código postal («Calle X, 4, Langreo (Asturias)»)
+const shortAddr = (a) => (a ? String(a).replace(/,\s*(Spain|España|Portugal|France|Andorra)\s*$/i, '').replace(/\b\d{4,5}(-\d{3})?\s*/g, '').replace(/,\s*,/g, ',').trim() : '—');
+const WD_TXT = ['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+/** «Sex–Dom 00:00–03:00», «Todos os dias 22:00–06:00», «Sáb, Dom dia inteiro» (igual a windowText no servidor). */
+function winText(w) {
+  const d = [...(w.days ?? [])].sort((a, b) => a - b), runs = [];
+  for (const x of d) { const r = runs.at(-1); if (r && x === r[1] + 1) r[1] = x; else runs.push([x, x]); }
+  const days = d.length === 7 ? 'Todos os dias' : runs.map(([a, b]) => (a === b ? WD_TXT[a] : b === a + 1 ? `${WD_TXT[a]}, ${WD_TXT[b]}` : `${WD_TXT[a]}–${WD_TXT[b]}`)).join(', ');
+  return `${days || 'sem dias'} ${w.from === w.to ? 'dia inteiro' : `${w.from}–${w.to === '00:00' ? '24:00' : w.to}`}`;
+}
 /** Alertas ligados no catálogo (Configurações › Alertas) → contagens por tipo. k = quilometragem, f = combustível (podem faltar). */
 function fvAlertCounts(d, k, f) {
   const cfg = d.alertCfg ?? {}, on = (key) => cfg[key]?.on !== false, P = (key) => cfg[key]?.params ?? {};
@@ -1374,7 +1384,9 @@ function fvAlertCounts(d, k, f) {
   add('velocidade', 'viaturas', `Pico ≥ ${P('velocidade').kmh ?? 140} km/h`, V.filter((v) => v.max >= (P('velocidade').kmh ?? 140)).sort((a, b) => b.max - a.max), 'viaturas neste período');
   add('acima_limite', 'viaturas', `Acima do limite > ${P('acima_limite').pct ?? 15}%`, V.filter((v) => v.overPct > (P('acima_limite').pct ?? 15) && v.km >= (P('acima_limite').minKm ?? 50)).sort((a, b) => b.overPct - a.overPct), 'do tempo de condução');
   add('sem_cartao', 'semcartao', `Sem motorista > ${P('sem_cartao').n ?? 10} viagens`, V.filter((v) => v.noCard > (P('sem_cartao').n ?? 10)).sort((a, b) => b.noCard - a.noCard), 'viaturas neste período');
-  add('fora_horas', 'viaturas', 'Fora de horas', V.filter((v) => v.night > 0).sort((a, b) => b.night - a.night), `${P('fora_horas').from ?? '22:00'}–${P('fora_horas').to ?? '06:00'}${P('fora_horas').weekend ? ' e fins de semana' : ''}`);
+  // fora de horas: um alerta por janela (Configurações › Alertas); a mesma viagem pode contar em mais de um
+  if (on('fora_horas')) (P('fora_horas').windows ?? []).forEach((w, i) => out.push({ key: 'fora_horas', win: i, sec: 'viaturas', label: `Fora de horas${w.name ? ` · ${w.name}` : ''}`,
+    list: V.filter((v) => v.offW?.[i]?.[0] > 0).sort((a, b) => b.offW[i][0] - a.offW[i][0]), get n() { return this.list.length; }, sub: winText(w) }));
   return out;
 }
 /** Contadores na lateral (com o que já está em memória; atualizam quando cada secção carrega). */
@@ -1765,7 +1777,24 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
       velocidade: (c) => vtable([{ t: 'Pico', n: true }, { t: 'Acima do limite', n: true }], c.list, (v) => [h('td', { class: `n${speedCls(v.max)}` }, `${v.max} km/h`), td(v.overPct == null ? '—' : `${fmt1(v.overPct)}%`, true)]),
       acima_limite: (c) => vtable([{ t: 'Acima do limite', n: true }, { t: 'Km', n: true }, { t: 'Pico', n: true }], c.list, (v) => [td(`${fmt1(v.overPct)}%`, true), td(num(v.km, 0), true), h('td', { class: `n${speedCls(v.max)}` }, v.max == null ? '—' : `${v.max} km/h`)]),
       sem_cartao: (c) => vtable([{ t: 'Viagens sem motorista', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true)]),
-      fora_horas: (c) => vtable([{ t: 'Viagens fora de horas', n: true }, { t: 'Km', n: true }], c.list, (v) => [td(String(v.night), true), td(num(v.nightKm ?? 0, 0), true)]),
+      fora_horas: (c) => {
+        if (!c.list?.length) return h('p', { class: 'muted small' }, 'Nenhuma.');
+        const trips = (d.offTrips?.trips ?? []).filter((t) => t.w?.includes(c.win));
+        const rows = c.list.slice(0, 30).flatMap((v) => {
+          const mine = trips.filter((t) => t.plate === v.plate);
+          const more = h('tr', { class: 'fvmore fvoff', hidden: '' }, h('td', { colspan: 4 }, mine.length ? table(['Início', 'Fim', { t: 'Km', n: true }, 'Motorista', 'De → Para', ''], mine.map((t) => h('tr',
+            td(fleetWhen(new Date(t.start))), td(t.end ? hhmm(t.end) : '—'), td(num(t.km, 1), true), td(t.driver || 'sem cartão'),
+            h('td', { class: 'small addr' }, `${shortAddr(t.from)} → ${shortAddr(t.to)}`),
+            h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => fvOpenRoute(v.plate, isoDay(new Date(t.start))) }, 'Rota'))))) : h('p', { class: 'muted small' }, 'Viagens não disponíveis (período com demasiadas viagens).')));
+          const caret = h('span', { class: 'muted', 'aria-hidden': 'true' }, '▸');
+          const tr = h('tr', { class: 'link', tabIndex: 0, title: 'Ver as viagens fora de horas', onclick: () => { more.hidden = !more.hidden; caret.textContent = more.hidden ? '▸' : '▾'; } },
+            h('td', caret, ' ', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '')), td(String(v.offW[c.win][0]), true), td(num(v.offW[c.win][1], 0), true),
+            h('td', h('button', { class: 'btn sm ghost', type: 'button', onclick: (e) => { e.stopPropagation(); fvOpenRoute(v.plate); } }, 'Rota')));
+          return [tr, more];
+        });
+        return h('div', table(['Viatura', { t: 'Viagens', n: true }, { t: 'Km', n: true }, ''], rows),
+          (d.offTrips?.trips?.length ?? 0) < (d.offTrips?.total ?? 0) ? h('p', { class: 'small muted' }, `Mostram-se as ${d.offTrips.trips.length} viagens fora de horas mais recentes de ${d.offTrips.total}.`) : null);
+      },
     };
     box.replaceChildren(
       h('div', { class: 'kpis' }, ...counts.map((c) => { const el = kpi(c.label, String(c.n ?? '—'), c.sub, c.n ? 'bad' : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(c.sec); return el; })),
@@ -1776,6 +1805,30 @@ function fvAlertas(pane, d, V, NC, stopped, from, to) {
 }
 
 /** Configurações › Alertas: catálogo com ligar/desligar e limites de cada tipo (grava ao alterar). */
+/** Editor dos alertas «fora de horas»: uma linha por alerta com nome, 7 botões de dia e das/às; + Adicionar. Grava a cada alteração. */
+function winEditor(list, save) {
+  let W = (list ?? []).map((w) => ({ ...w, days: [...w.days] }));
+  const box = h('div', { class: 'fvwin' });
+  const draw = () => {
+    box.replaceChildren(...W.map((w, i) => {
+      const name = h('input', { type: 'text', value: w.name ?? '', placeholder: `Alerta ${i + 1} (nome opcional)`, maxlength: 40, 'aria-label': 'Nome do alerta', onchange: (e) => { e.stopPropagation(); w.name = name.value; save(); } });
+      const days = h('span', { class: 'fvdays', role: 'group', 'aria-label': 'Dias' }, ...WD_TXT.slice(1).map((lbl, k) => {
+        const dd = k + 1, b = h('button', { type: 'button', class: `fvday${w.days.includes(dd) ? ' on' : ''}`, 'aria-pressed': String(w.days.includes(dd)), onclick: () => {
+          if (w.days.includes(dd) && w.days.length === 1) return; // pelo menos um dia
+          w.days = w.days.includes(dd) ? w.days.filter((x) => x !== dd) : [...w.days, dd].sort((a, b) => a - b);
+          b.classList.toggle('on'); b.setAttribute('aria-pressed', String(w.days.includes(dd))); sum.textContent = winText(w); save();
+        } }, lbl);
+        return b;
+      }));
+      const tm = (k, lbl) => h('input', { type: 'time', value: w[k], 'aria-label': lbl, onchange: (e) => { e.stopPropagation(); if (!e.target.value) return; w[k] = e.target.value; sum.textContent = winText(w); save(); } });
+      const sum = h('span', { class: 'small muted' }, winText(w));
+      return h('div', { class: 'fvwinrow' }, name, days, h('span', { class: 'small' }, tm('from', 'Das'), ' → ', tm('to', 'Às')), sum,
+        h('button', { type: 'button', class: 'btn sm ghost', 'aria-label': 'Apagar este alerta', title: 'Apagar este alerta', onclick: () => { W.splice(i, 1); draw(); save(); } }, '✕'));
+    }), h('button', { type: 'button', class: 'btn sm', onclick: () => { W.push({ name: '', days: [6, 7], from: '00:00', to: '03:00' }); draw(); save(); } }, '+ Adicionar alerta'));
+  };
+  draw();
+  return { el: box, value: () => W.map((w) => ({ name: w.name ?? '', days: w.days, from: w.from, to: w.to })) };
+}
 function alertCatalogSection(onChange) {
   const box = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   const FIELDS = { kmh: ['km/h', 'number'], pct: ['%', 'number'], minKm: ['km mínimos', 'number'], h: ['horas', 'number'], n: ['viagens', 'number'], from: ['das', 'time'], to: ['às', 'time'], weekend: ['fins de semana', 'checkbox'], overPct: ['% litros a mais', 'number'], matchH: ['h janela', 'number'], sensorPct: ['% centralina', 'number'] };
@@ -1787,7 +1840,9 @@ function alertCatalogSection(onChange) {
       h('div', { class: 'fvcat' }, Object.values(r.types).map((t) => {
         const out = h('span', { class: 'small', 'aria-live': 'polite' });
         const on = h('input', { type: 'checkbox', checked: t.on, 'aria-label': `Ligar «${t.label}»` });
+        let winEd = null;
         const inputs = Object.entries(t.params).map(([p, v]) => {
+          if (p === 'windows') { winEd = winEditor(v, () => save()); return winEd.el; }
           const [lbl, type] = FIELDS[p] ?? [p, 'number'];
           const i = h('input', type === 'checkbox' ? { type, checked: !!v, 'data-p': p } : { type, value: v, 'data-p': p, style: type === 'number' ? 'width:90px' : '' });
           return h('label', { class: 'small' }, type === 'checkbox' ? [i, ` ${lbl}`] : [i, ` ${lbl}`]);
@@ -1795,6 +1850,7 @@ function alertCatalogSection(onChange) {
         const save = async () => {
           const params = {};
           for (const i of row.querySelectorAll('input[data-p]')) params[i.dataset.p] = i.type === 'checkbox' ? (i.checked ? 1 : 0) : i.value;
+          if (winEd) params.windows = winEd.value();
           try { await api('POST', '/api/frota/alertas/config', { key: t.key, on: on.checked, params }); out.textContent = 'Guardado'; out.className = 'small ok-t'; fvCache = null; onChange?.(); setTimeout(() => { out.textContent = ''; }, 2000); }
           catch (e) { out.textContent = e.message; out.className = 'small bad-t'; }
         };

@@ -78,11 +78,13 @@ test('quilometragem: regras configuráveis por master e gestores; alerta acima d
     assert.deepEqual({ on: c.json.types.velocidade.on, kmh: c.json.types.velocidade.params.kmh }, { on: true, kmh: 140 });
     assert.equal(c.json.types.fora_horas.on, false);
     assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'velocidade', params: { kmh: 20 } })).status, 422);
-    assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'fora_horas', params: { from: '25:00', to: '06:00' } })).status, 422);
+    assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'fora_horas', params: { windows: [{ days: [1], from: '25:00', to: '06:00' }] } })).status, 422);
+    assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'fora_horas', params: { windows: [{ days: [], from: '22:00', to: '06:00' }] } })).status, 422); // sem dias
+    assert.equal(c.json.types.fora_horas.params.windows.length, 2); // por defeito: noite + fim de semana
     assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'inventado', params: {} })).status, 404);
     assert.equal((await g('POST', '/api/frota/alertas/config', { key: 'velocidade', on: false, params: { kmh: 160 } })).status, 200);
     assert.equal((await m('POST', '/api/frota/alertas/config', { key: 'parada', params: { h: 72 } })).status, 200);
-    assert.equal((await m('POST', '/api/frota/alertas/config', { key: 'fora_horas', on: true, params: { from: '00:00', to: '23:59', weekend: 1 } })).status, 200);
+    assert.equal((await m('POST', '/api/frota/alertas/config', { key: 'fora_horas', on: true, params: { windows: [{ name: 'Sempre', days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }, { days: [8, 3], from: '10:00', to: '09:00' }] } })).status, 200);
     c = await m('GET', '/api/frota/alertas/config');
     assert.deepEqual({ on: c.json.types.velocidade.on, kmh: c.json.types.velocidade.params.kmh, by: c.json.types.velocidade.by }, { on: false, kmh: 160, by: 'gestor' });
     const s = await g('GET', `/api/frota/resumo?from=${encodeURIComponent(new Date(now - 30 * D).toISOString())}`);
@@ -90,6 +92,8 @@ test('quilometragem: regras configuráveis por master e gestores; alerta acima d
     assert.equal(s.json.stopH, 72); assert.equal(s.json.alertCfg.velocidade.params.kmh, 160);
     const aa = s.json.vehicles.find((v) => v.plate === 'AA-00-AA');
     assert.equal(aa.night, 3); // intervalo 00:00–23:59: todas as viagens contam como «fora de horas»
+    assert.equal(aa.offW[0][0], 3); // janela «Sempre» (dia inteiro, todos os dias)
+    assert.equal(s.json.offTrips.trips.filter((t) => t.plate === 'AA-00-AA').length, 3); assert.equal(s.json.offTrips.total, s.json.vehicles.reduce((n, v) => n + v.night, 0)); assert.ok(s.json.offTrips.trips.every((t) => t.w.includes(0)));
   } finally {
     await fillsIdle();
     server.close(); ct.close(); resetFleetCache();
