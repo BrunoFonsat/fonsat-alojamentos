@@ -72,7 +72,7 @@ export async function parseCepsa(buf) {
     const km = Number(cellText(get('km')));
     const op = cellText(get('op')).trim() || createHash('sha256').update([label, at, litres, cellText(get('product')), cellText(get('amount'))].join('|')).digest('hex').slice(0, 24);
     rows.push({
-      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim(), country: cellText(get('country')).trim().replace(/^-$/, ''),
+      op, label, last4: cardNo.slice(-4), at, place: cellText(get('place')).trim().replace(/\s+null$/i, ''), // alguns postos vêm «… null» no extrato country: cellText(get('country')).trim().replace(/^-$/, ''),
       product: cellText(get('product')).trim(), litres: Math.round(litres * 100) / 100,
       amount: Number.isFinite(Number(cellText(get('amount')))) ? Math.round(Number(cellText(get('amount'))) * 100) / 100 : null,
       km: Number.isFinite(km) && km > 0 ? km : null,
@@ -209,7 +209,7 @@ export async function fuelReport(db, q) {
     const link = kind === 'matricula' ? null : linkAt(g.label, g.at);
     const plate = kind === 'matricula' ? g.label : link?.plate ? plateKey(link.plate) : null;
     const v = plate ? fleetBy.get(plate) : null;
-    const row = { label: g.label, kind, at: g.at, place: g.rows[0].place, country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
+    const row = { label: g.label, kind, at: g.at, place: String(g.rows[0].place ?? '').replace(/\s+null$/i, ''), country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
       adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
       km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
       linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,

@@ -412,3 +412,31 @@ tr.fvmore .btn{margin:2px 4px 2px 0}
 .kmrule{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
 .kmrule input[type=number]{width:auto}
 .kmset h3{margin:14px 0 4px}
+/* rastreio de viaturas: página própria (lateral da frota, barra de topo compacta, faixa de números) */
+.fvtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.fvtop h1{margin:0;font-size:22px;letter-spacing:-.01em}
+.fvback{padding-left:8px}
+.fvgrow{flex:1}
+.fvstamp{white-space:nowrap}
+.fvstrip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);margin:0 0 12px;font-size:13.5px;color:var(--mut)}
+.fvstrip b{color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
+.fvstrip a{color:inherit;text-decoration:none;border-radius:6px}
+.fvstrip a:hover b,.fvstrip a:focus-visible b{text-decoration:underline}
+.fvstrip .bad b{color:var(--bad)}
+.menu-pop.left{left:0;right:auto;min-width:220px}
+.menu-pop [aria-checked=true] b{color:var(--acc)}
+.menu-pop button[role=menuitemradio]{justify-content:space-between}
+.menu-dates{display:grid;gap:6px;padding:10px;border-top:1px solid var(--line);margin-top:4px}
+.fvsec.bare{padding:0;border:0;background:none;box-shadow:none;margin-top:0}
+.fvh{margin:20px 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.fvcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.fvgrid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px;margin-top:18px}
+.fvgrid2>.panel{padding:14px 16px}
+.fvhd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.fvhd h3{margin:0}
+details.fvalert{margin-top:12px}
+details.fvalert>summary{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.fvset{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:16px}
+.fvset h2{margin:0 0 8px;font-size:17px}
+@media (max-width:560px){.fvgrid2{grid-template-columns:1fr}.fvstamp{display:none}}
+.fvtop{position:relative;z-index:30}

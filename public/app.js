@@ -55,6 +55,16 @@ const ICONS = {
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   enter: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3',
   lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  truck: 'M1 6h13v10H1zM14 10h4l3 3v3h-7zM5.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  fuel: 'M3 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h13M3 10h11M14 8h3l3 3v7a1.5 1.5 0 0 1-3 0v-4h-3',
+  gauge: 'M12 14l4-4M3.3 17a9 9 0 1 1 17.4 0',
+  route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a3 3 0 0 1 3-3h7M18 9v6a3 3 0 0 1-3 3H8',
+  pause: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM10 9v6M14 9v6',
+  card: 'M3 5h18v14H3zM3 10h18M7 15h4',
+  dots: 'M5 12h.01M12 12h.01M19 12h.01',
+  refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
+  upload: 'M12 15V3M7 8l5-5 5 5M5 21h14',
+  calendar: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
 };
 function icon(name) {
@@ -1253,7 +1263,6 @@ const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
 const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
 /** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
 const editing = (el) => { const f = document.activeElement; return !!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName); };
-const FV_TABS = [['viaturas', 'Viaturas'], ['motoristas', 'Motoristas'], ['semcartao', 'Sem cartão'], ['paradas', 'Paradas'], ['km', 'Quilometragem'], ['combustivel', 'Combustível']];
 const FV_MINKM = [['0', 'Todos'], ['50', '≥ 50 km'], ['200', '≥ 200 km'], ['500', '≥ 500 km']];
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayStart = (s) => new Date(`${s}T00:00:00`);
@@ -1270,24 +1279,93 @@ let fvCache = null; // { key, at, data } — resposta da última abertura (1 min
 const fmt1 = (x) => (x == null ? '—' : num(x, 1));
 const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 
-function viewFleetPage() {
-  mem.fvDays ??= '7'; mem.fvTab ??= 'viaturas'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
+// Página própria com lateral própria (#/rastreioviaturas/<secção>); «← Alojamentos» no topo volta à app.
+const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Motoristas', 'users'],
+  ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Sem cartão', 'card'],
+  ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear']];
+const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
+const fvSec = (route) => { const s = route.split('/')[1] || 'painel'; return FV_SECS.some(([k]) => k === s) ? s : 'painel'; };
+const fvGo = (sec) => { location.hash = `#/rastreioviaturas/${sec}`; };
+/** Abre a rota de uma viatura (secção Rotas) — de qualquer secção. */
+const fvOpenRoute = (plate, day) => { mem.fvRoute = { plate: typeof plate === 'string' ? plate : plate.plate, day: day ?? null }; remember(); fvGo('rotas'); };
+const FV_PERIOD_LBL = { 1: 'Hoje', 7: 'Últimos 7 dias', 30: 'Últimos 30 dias', p: 'Período' };
+const fvPeriodText = () => (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo ? `${dateLabel(mem.fvFrom)} – ${dateLabel(mem.fvTo)}` : FV_PERIOD_LBL[mem.fvDays] ?? 'Últimos 7 dias');
+
+/** Lateral da frota (substitui a dos alojamentos enquanto se está no rastreio). */
+function fleetSide(el, route, foot) {
+  const sec = fvSec(route);
+  const link = ([k, label, ic]) => h('a', { href: `#/rastreioviaturas/${k}`, 'data-sec': k, 'aria-current': sec === k ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
+  el.append(
+    h('a', { class: 'brand', href: '#/rastreioviaturas' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Rastreio de viaturas'))),
+    h('nav', { 'aria-label': 'Rastreio de viaturas' },
+      h('div', { class: 'sec' }, 'Frota'), ...FV_SECS.slice(0, 2).map(link),
+      h('div', { class: 'sec' }, 'Operação'), ...FV_SECS.slice(2, 4).map(link), ...FV_SECS.slice(6, 9).map(link),
+      h('div', { class: 'sec' }, 'Custos'), ...FV_SECS.slice(4, 6).map(link),
+      h('div', { class: 'sec' }, 'Gestão'), link(FV_SECS[9])),
+    foot);
+  fvBadges();
+}
+/** Contadores na lateral (com o que já está em memória; atualizam quando cada secção carrega). */
+function fvBadges() {
+  const d = fvCache?.data, k = kmCache?.data, f = fuCache?.data;
+  const stopped = d ? d.vehicles.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH).length : null;
+  const fuelN = f ? f.totals.alerts + (f.sensors?.length ?? 0) : null, kmN = k && !k.tripsPending ? k.alerts.length : null;
+  const n = { paradas: stopped, semcartao: d?.noCard.total ?? null, quilometragem: kmN, combustivel: fuelN,
+    alertas: [stopped, kmN, fuelN].some((x) => x != null) ? (stopped ?? 0) + (kmN ?? 0) + (fuelN ?? 0) : null };
+  for (const a of document.querySelectorAll('#side a[data-sec]')) {
+    a.querySelector('.navbadge')?.remove();
+    const x = n[a.dataset.sec];
+    if (x) a.append(h('span', { class: 'navbadge', title: a.dataset.sec === 'alertas' ? 'Combustível + quilometragem + paradas' : '' }, x > 999 ? '999+' : String(x)));
+  }
+}
+
+function viewFleetPage(sec) {
+  mem.fvDays ??= '7'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
   if (mem.fvDays === 'p') { mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvTo ??= isoDay(new Date()); }
   const { from, to } = fvRange();
   const key = `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
+  const [, title] = FV_SECS.find(([k]) => k === sec);
   const body = h('div', h('p', { class: 'muted' }, 'A carregar… (só a primeira abertura de cada dia vai buscar tudo à Cartrack e pode demorar até 1 minuto)'));
-  const routeBox = h('div');
-  const stamp = h('span', { class: 'small muted', 'aria-live': 'polite' });
-  const datesBar = mem.fvDays === 'p' ? h('span', { class: 'fvdates' },
-    h('input', { type: 'date', value: mem.fvFrom, max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; remember(); render(); } }), ' até ',
-    h('input', { type: 'date', value: mem.fvTo, max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; remember(); render(); } })) : null;
+  const stamp = h('span', { class: 'small muted fvstamp', 'aria-live': 'polite' });
   let refreshing = false;
+  const refresh = () => { if (!refreshing) { refreshing = true; fuCache = null; kmCache = null; load(true); } };
+
+  // período global (menu) — vale para todas as secções e fica memorizado
+  const setDays = (v) => { mem.fvDays = v; remember(); render(); };
+  const periodMenu = h('details', { class: 'menu' },
+    h('summary', { class: 'btn sm', 'aria-haspopup': 'menu' }, icon('calendar'), ' ', fvPeriodText(), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+    h('div', { class: 'menu-pop left', role: 'menu' },
+      ...FV_PERIODS.filter(([k]) => k !== 'p').map(([k, l]) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(mem.fvDays === k), onclick: () => setDays(k) }, h('span', h('b', l)), mem.fvDays === k ? '✓' : '')),
+      h('div', { class: 'menu-dates' }, h('b', { class: 'small' }, 'Período'),
+        h('input', { type: 'date', value: mem.fvFrom ?? isoDay(new Date(Date.now() - 6 * 864e5)), max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; mem.fvTo ??= isoDay(new Date()); mem.fvDays = 'p'; remember(); render(); } }),
+        h('input', { type: 'date', value: mem.fvTo ?? isoDay(new Date()), max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvDays = 'p'; remember(); render(); } }))));
+  periodMenu.addEventListener('click', (e) => { if (e.target.closest('.menu-pop button')) periodMenu.open = false; });
+
+  // «⋯ Mais»: ações menos frequentes
+  const file = h('input', { type: 'file', hidden: true, accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Ficheiro do extrato Cepsa',
+    onchange: async () => {
+      const f = file.files?.[0]; if (!f) return;
+      flash = { kind: 'info', text: 'A importar o extrato…', at: Date.now() }; render();
+      try {
+        const r = await api('POST', '/api/frota/combustivel/importar', { file: await fileToB64(f), name: f.name });
+        flash = { kind: 'ok', text: `Extrato importado: ${r.added} transações novas${r.repeated ? `, ${r.repeated} já existiam (ignoradas)` : ''}${r.badRows ? `, ${r.badRows} linhas sem data/matrícula/litros` : ''}. De ${fleetWhen(new Date(r.from))} a ${fleetWhen(new Date(r.to))}.`, at: Date.now() };
+      } catch (e) { flash = { kind: 'bad', text: e.message, at: Date.now() }; }
+      fuCache = null; file.value = ''; fvGo('combustivel'); render();
+    } });
+  const more = h('details', { class: 'menu' },
+    h('summary', { class: 'btn sm ghost', 'aria-haspopup': 'menu', 'aria-label': 'Mais ações' }, icon('dots'), ' Mais', h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+    h('div', { class: 'menu-pop', role: 'menu' },
+      h('button', { type: 'button', onclick: refresh }, icon('refresh'), h('span', h('b', 'Atualizar agora'), h('small', 'Vai já à Cartrack buscar os dados de hoje (sem esperar 15 min)'))),
+      h('button', { type: 'button', onclick: () => file.click() }, icon('upload'), h('span', h('b', 'Importar extrato Cepsa/Moeve'), h('small', 'Ficheiro .xlsx do portal; importar de novo não duplica'))),
+      h('a', { href: '#/rastreioviaturas/configuracoes' }, icon('gear'), h('span', h('b', 'Configurações da frota'), h('small', 'Alertas de quilometragem e combustível de cada viatura'))),
+      h('a', { href: '#/mapa' }, icon('map'), h('span', h('b', 'Mapa em tempo real'), h('small', 'Onde está cada viatura agora (nos Alojamentos)')))));
+  more.addEventListener('click', (e) => { if (e.target.closest('.menu-pop a, .menu-pop button')) more.open = false; });
+
   const page = h('div', { class: 'fv' },
-    h('div', { class: 'head' }, h('div', h('h1', 'Rastreio de viaturas'), h('div', { class: 'sub' }, 'Dados da Cartrack · consumo, motoristas, viagens sem cartão, viaturas paradas e rotas')),
-      h('div', { class: 'toolbar' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => fleetSettings(() => { if (mem.fvTab === 'km' || mem.fvTab === 'combustivel') render(); }) }, icon('gear'), ' Configurações da frota'), h('a', { class: 'btn ghost', href: '#/mapa' }, icon('map'), ' Mapa'))),
-    h('div', { class: 'toolbar' }, seg(FV_PERIODS, mem.fvDays, (v) => { mem.fvDays = v; remember(); render(); }), datesBar,
-      h('button', { class: 'btn sm ghost', type: 'button', title: `Vai já à Cartrack buscar os dados de hoje (sem esperar os ${15} min)`, onclick: () => { if (!refreshing) { refreshing = true; load(true); } } }, 'Atualizar agora'), stamp),
-    routeBox, body);
+    h('div', { class: 'fvtop' },
+      h('a', { class: 'btn sm ghost fvback', href: '#/' }, icon('back'), ' Alojamentos'),
+      h('h1', title), h('span', { class: 'fvgrow' }), stamp, periodMenu, more, file),
+    body);
 
   const load = async (force = false) => {
     let d;
@@ -1301,11 +1379,16 @@ function viewFleetPage() {
     } catch (e) { refreshing = false; if (page.isConnected) body.replaceChildren(alert('bad', e.message)); return; }
     refreshing = false;
     if (!page.isConnected) return;
-    stamp.textContent = d.updatedAt ? `Dados de hoje copiados às ${hhmm(d.updatedAt)} · voltam a ser pedidos no máximo a cada ${d.freshMin} min` : '';
+    stamp.textContent = d.updatedAt ? `Atualizado às ${hhmm(d.updatedAt)}` : '';
+    stamp.title = d.updatedAt ? `Dados de hoje copiados da Cartrack às ${hhmm(d.updatedAt)}; voltam a ser pedidos no máximo a cada ${d.freshMin} min (ou «Mais › Atualizar agora»).` : '';
     // primeira cópia do mês ainda a meio (o servidor copia aos bocados): continua sozinho
     if (d.tripsPending) { body.replaceChildren(alert('info', `A copiar da Cartrack as viagens dos últimos dias: faltam ${d.tripsPending} dia(s). Só acontece na primeira vez; continua sozinho…`)); fvCache = null; setTimeout(() => { if (page.isConnected) load(); }, 500); return; }
-    body.replaceChildren(fleetBody(d, routeBox, from, to));
-    if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; kmTabCount(); } }).catch(() => {});
+    body.replaceChildren(fleetBody(d, from, to, sec));
+    fvBadges();
+    // contadores da lateral: quilometragem e combustível em segundo plano
+    if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; fvBadges(); } }).catch(() => {});
+    const fk = `${+from}|${+to}`;
+    if (fuCache?.key !== fk) api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`).then((f) => { if (!fuCache || fuCache.key !== fk) fuCache = { key: fk, data: f }; fvBadges(); }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) { const again = () => { if (!page.isConnected) return; if (editing(page)) { setTimeout(again, 20000); return; } fvCache = null; load(); }; setTimeout(again, 20000); }
   };
@@ -1313,16 +1396,21 @@ function viewFleetPage() {
   return page;
 }
 
-function fleetBody(d, routeBox, from, to) {
+/** Faixa compacta de números (cada um abre a sua secção). */
+function fvStrip(items) {
+  return h('div', { class: 'fvstrip' }, items.filter(Boolean).map(([sec, value, label, cls]) => h('a', { href: `#/rastreioviaturas/${sec}`, class: cls ?? '' }, h('b', value), ' ', h('span', label))));
+}
+
+function fleetBody(d, from, to, sec) {
   const V = d.vehicles, D2 = d.drivers, NC = d.noCard;
   const moved = V.filter((v) => v.km > 0);
   const km = V.reduce((s, v) => s + v.km, 0);
   const withL = V.filter((v) => v.l100 != null), kmL = withL.reduce((s, v) => s + v.tankKm, 0), lL = withL.reduce((s, v) => s + v.tankL, 0);
   const stopped = V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH).sort((a, b) => (b.stoppedH ?? 1e9) - (a.stoppedH ?? 1e9));
-  const openRoute = (v, day) => fleetRoute(routeBox, typeof v === 'string' ? (V.find((x) => x.plate === v) ?? { plate: v }) : v, day, from, to);
-  const tab = mem.fvTab, pane = h('div');
+  const openRoute = (v, day) => fvOpenRoute(v, day);
+  const tab = sec, pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false)); // append nativo escreveria «null»
-  const go = (k) => { mem.fvTab = k; remember(); render(); };
+  const go = (k) => fvGo(k === 'km' ? 'quilometragem' : k);
 
   // filtros comuns (pesquisa e km mínimos)
   const q = plain(mem.fvQ.trim()), minKm = Number(mem.fvMinKm) || 0;
@@ -1339,11 +1427,11 @@ function fleetBody(d, routeBox, from, to) {
   if (tab === 'viaturas') {
     const rows = sortBy(V.filter((v) => v.km >= minKm && (!q || plain(`${v.plate} ${v.model} ${v.colour}`).includes(q))), mem.fvSort, 'plate');
     add(filters('Filtrar por matrícula, modelo ou cor'),
-      h('p', { class: 'muted small' }, 'L/100 km de depósito a depósito: litros abastecidos depois do 1.º abastecimento ÷ km do conta-quilómetros entre o 1.º e o último (precisa de 2 abastecimentos no período; 30 dias dá valores mais fiáveis). * = leitura pouco precisa. Clique numa viatura para ver a rota.'),
+      h('p', { class: 'muted small' }, 'L/100 km de depósito a depósito: litros abastecidos depois do 1.º abastecimento ÷ km do conta-quilómetros entre o 1.º e o último (precisa de 2 abastecimentos no período; 30 dias dá valores mais fiáveis). * = leitura pouco precisa. Clique numa linha para ver a rota da viatura.'),
       h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
         h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), th('plate', 'Viatura', false, 'fvSort'), th('km', 'Km', true, 'fvSort'), th('trips', 'Viagens', true, 'fvSort'),
           th('litres', 'Litros', true, 'fvSort'), th('l100', 'L/100 km', true, 'fvSort'), th('avg', 'Vel. média', true, 'fvSort'), th('max', 'Pico', true, 'fvSort'),
-          th('overPct', 'Acima do limite', true, 'fvSort'), th('noCard', 'Sem cartão', true, 'fvSort'), h('th', { scope: 'col' }, ''))),
+          th('overPct', 'Acima do limite', true, 'fvSort'), th('noCard', 'Sem cartão', true, 'fvSort'))),
         h('tbody', rows.map((v, i) => h('tr', { class: 'link', onclick: () => openRoute(v) },
           td(String(i + 1), true),
           h('td', h('b', v.plate), ' ', v.kind === 'van' ? chip('s', 'carrinha') : null, h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · ') || '—')),
@@ -1353,8 +1441,7 @@ function fleetBody(d, routeBox, from, to) {
           td(v.avg == null ? '—' : `${v.avg} km/h`, true),
           h('td', { class: `n${speedCls(v.max)}` }, v.max == null ? '—' : `${v.max} km/h`),
           overTd(v),
-          h('td', { class: 'n' }, v.noCard ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); mem.fvQ = v.plate; go('semcartao'); } }, chip('bad', String(v.noCard))) : h('span', { class: 'muted' }, '0')),
-          h('td', h('button', { class: 'btn sm', type: 'button', onclick: (e) => { e.stopPropagation(); openRoute(v); } }, 'Rota'))))))),
+          h('td', { class: 'n' }, v.noCard ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); mem.fvQ = v.plate; remember(); go('semcartao'); } }, chip('bad', String(v.noCard))) : h('span', { class: 'muted' }, '0'))))))),
       rows.length ? null : h('p', { class: 'muted' }, 'Nenhuma viatura com estes filtros.'));
   }
 
@@ -1399,7 +1486,7 @@ function fleetBody(d, routeBox, from, to) {
         : h('p', { class: 'muted' }, NC.total ? 'Nenhuma viatura com estes filtros.' : 'Todas as viagens do período têm motorista identificado.'));
   }
 
-  if (tab === 'km') kmPane(pane, (plate) => openRoute(plate));
+  if (tab === 'quilometragem') kmPane(pane, (plate) => openRoute(plate));
   if (tab === 'combustivel') fuelPane(pane, from, to, (plate, day) => openRoute(plate, day));
 
   if (tab === 'paradas') {
@@ -1413,21 +1500,129 @@ function fleetBody(d, routeBox, from, to) {
         : h('p', { class: 'muted' }, 'Nenhuma viatura parada há mais de 48 horas.'));
   }
 
+  if (tab === 'painel') fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to);
+  if (tab === 'alertas') fvAlertas(pane, d, V, NC, stopped, from, to);
+  if (tab === 'rotas') fvRotas(pane, V, from, to);
+  if (tab === 'configuracoes') pane.append(fleetSettingsBody(() => { fuCache = null; kmCache = null; }));
+
   const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
-    : d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
+    : d.fills.pending && ['viaturas', 'painel'].includes(tab) ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
   const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
-  const tabLbl = { semcartao: NC.total ? `Sem cartão (${NC.total})` : 'Sem cartão', paradas: stopped.length ? `Paradas (${stopped.length})` : 'Paradas', motoristas: `Motoristas (${D2.length})`, km: kmTabLbl() };
-  const kpiGo = (k, ...args) => { const el = kpi(...args); el.classList.add('link'); el.tabIndex = 0; el.title = 'Abrir'; el.onclick = () => go(k); el.onkeydown = (e) => { if (e.key === 'Enter') go(k); }; return el; };
-  return h('div',
+  const silent = stopped.filter((v) => v.silentH > d.stopH).length;
+  // faixa de números só nas secções de operação (o Painel tem os seus cartões; combustível e quilometragem têm a sua)
+  const strip = ['viaturas', 'motoristas', 'paradas', 'semcartao'].includes(tab) ? fvStrip([
+    ['viaturas', String(V.length), `viaturas · ${num(km, 0)} km`],
+    ['viaturas', kmL ? num((lL / kmL) * 100, 1) : '—', 'L/100 km médio'],
+    ['motoristas', String(D2.length), 'motoristas'],
+    ['semcartao', String(NC.total), `sem cartão (${ncPct}%)`, NC.total ? 'bad' : ''],
+    ['paradas', String(stopped.length), `paradas +${d.stopH} h${silent ? ` · ${silent} sem sinal` : ''}`, stopped.length ? 'bad' : ''],
+  ]) : null;
+  return h('div', strip, fillNote, h('section', { class: `fvsec${['painel', 'alertas', 'configuracoes'].includes(tab) ? ' bare' : ' panel'}` }, pane));
+}
+
+/** Painel: o essencial do período num relance. */
+function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
+  const moved = V.filter((v) => v.km > 0), km = V.reduce((s, v) => s + v.km, 0);
+  const ncPct = d.tripsTotal ? Math.round((NC.total / d.tripsTotal) * 100) : 0;
+  const kpiGo = (sec, ...args) => { const el = kpi(...args); el.classList.add('link'); el.tabIndex = 0; el.title = 'Abrir'; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el; };
+  const alerts = h('div', { class: 'fvcards' }, h('p', { class: 'muted small' }, 'A juntar alertas…'));
+  const top = (title, sec, rows, cols) => h('section', { class: 'panel' },
+    h('div', { class: 'fvhd' }, h('h3', title), h('a', { class: 'small', href: `#/rastreioviaturas/${sec}` }, 'Ver tudo →')),
+    rows.length ? table(cols[0], rows.map(cols[1])) : h('p', { class: 'muted small' }, 'Sem dados neste período.'));
+  pane.append(
     h('div', { class: 'kpis' },
       kpiGo('viaturas', 'Viaturas', String(V.length), `${moved.length} andaram · ${num(km, 0)} km`),
-      kpiGo('viaturas', 'Consumo médio (L/100 km)', kmL ? num((lL / kmL) * 100, 1) : '—', `${withL.length} viaturas com dados`),
+      kpiGo('viaturas', 'Consumo médio', kmL ? `${num((lL / kmL) * 100, 1)}` : '—', `L/100 km · ${withL.length} viaturas com dados`),
       kpiGo('motoristas', 'Motoristas', String(D2.length), 'com cartão de condutor'),
-      kpiGo('semcartao', 'Viagens sem cartão', String(NC.total), `${ncPct}% das viagens · ${num(NC.km, 0)} km`, NC.total ? 'bad' : ''),
-      kpiGo('paradas', `Paradas há +${d.stopH} h`, String(stopped.length), stopped.filter((v) => v.silentH > d.stopH).length ? `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina` : 'todas com sinal', stopped.length ? 'bad' : '')),
-    fillNote,
-    h('div', { class: 'toolbar fvtabs' }, seg(FV_TABS.map(([k, l]) => [k, tabLbl[k] ?? l]), tab, go)),
-    h('section', { class: 'panel fvsec' }, pane));
+      kpiGo('semcartao', 'Viagens sem cartão', String(NC.total), `${ncPct}% das viagens`, NC.total ? 'bad' : ''),
+      kpiGo('paradas', `Paradas +${d.stopH} h`, String(stopped.length), `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal`, stopped.length ? 'bad' : '')),
+    h('h3', { class: 'fvh' }, 'Alertas por tratar'), alerts,
+    h('div', { class: 'fvgrid2' },
+      top('Maior consumo (L/100 km)', 'viaturas', V.filter((v) => v.l100 != null).sort((a, b) => b.l100 - a.l100).slice(0, 5),
+        [['Viatura', { t: 'L/100 km', n: true }, { t: 'Km', n: true }], (v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(fmt1(v.l100), true), td(num(v.km, 0), true))]),
+      top('Mais quilómetros', 'viaturas', V.slice().sort((a, b) => b.km - a.km).slice(0, 5),
+        [['Viatura', { t: 'Km', n: true }, { t: 'Viagens', n: true }], (v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(num(v.km, 0), true), td(String(v.trips), true))]),
+      top('Condução: mais tempo acima do limite', 'motoristas', D2.filter((x) => x.overPct != null && x.km >= 50).sort((a, b) => b.overPct - a.overPct).slice(0, 5),
+        [['Motorista', { t: 'Acima do limite', n: true }, { t: 'Pico', n: true }], (x) => h('tr', h('td', h('b', x.name)), td(`${fmt1(x.overPct)}%`, true), h('td', { class: `n${speedCls(x.max)}` }, x.max == null ? '—' : `${x.max} km/h`))]),
+      top('Mais viagens sem cartão', 'semcartao', V.filter((v) => v.noCard).sort((a, b) => b.noCard - a.noCard).slice(0, 5),
+        [['Viatura', { t: 'Viagens', n: true }, { t: 'Km', n: true }], (v) => h('tr', { class: 'link', onclick: () => { mem.fvQ = v.plate; remember(); fvGo('semcartao'); } }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')), td(String(v.noCard), true), td(num(v.noCardKm ?? 0, 0), true))])));
+  fvAlertSummary(d, stopped, from, to).then((s) => { if (alerts.isConnected) alerts.replaceChildren(...s.map(([sec, n, label, sub, cls]) => {
+    const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(sec); el.onkeydown = (e) => { if (e.key === 'Enter') fvGo(sec); }; return el;
+  })); });
+}
+/** Contagens de alertas de todas as áreas (usa o que já está em memória; senão pede). */
+async function fvAlertSummary(d, stopped, from, to) {
+  const fk = `${+from}|${+to}`;
+  const [k, f] = await Promise.all([
+    kmCache && !kmCache.data.tripsPending ? kmCache.data : api('GET', '/api/frota/km').then((x) => { if (!x.tripsPending) kmCache = { at: Date.now(), data: x }; return x; }).catch(() => null),
+    fuCache?.key === fk ? fuCache.data : api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`).then((x) => { fuCache = { key: fk, data: x }; return x; }).catch(() => null)]);
+  fvBadges();
+  const fast = d.vehicles.filter((v) => v.max >= 140).length;
+  return [
+    ['combustivel', f ? f.totals.alerts : '—', 'Combustível', f ? `${f.sensors?.length ?? 0} centralina(s) suspeita(s) · ${f.totals.toLink} cartões por associar` : 'sem extrato', 'bad'],
+    ['quilometragem', k && !k.tripsPending ? k.alerts.length : '—', 'Quilometragem', k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas', 'bad'],
+    ['paradas', stopped.length, `Paradas +${d.stopH} h`, `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina`, 'bad'],
+    ['viaturas', fast, 'Pico ≥ 140 km/h', 'viaturas neste período', 'bad'],
+  ];
+}
+
+/** Alertas: caixa única com o que precisa de atenção em todas as áreas. */
+function fvAlertas(pane, d, V, NC, stopped, from, to) {
+  const box = h('div', h('p', { class: 'muted' }, 'A juntar os alertas…'));
+  pane.append(box);
+  (async () => {
+    const sum = await fvAlertSummary(d, stopped, from, to);
+    if (!box.isConnected) return;
+    const k = kmCache?.data, f = fuCache?.data;
+    const sec = (title, n, go, content) => h('details', { class: 'panel fold fvalert', open: !!n },
+      h('summary', h('span', h('b', title), ' ', chip(n ? 'bad' : '', String(n))), h('a', { class: 'small', href: `#/rastreioviaturas/${go}`, onclick: (e) => e.stopPropagation() }, 'Abrir →')), content);
+    const fuelRows = f ? f.rows.filter((r) => r.status === 'alerta').sort((a, b) => (a.at < b.at ? 1 : -1)) : [];
+    const fast = V.filter((v) => v.max >= 140).sort((a, b) => b.max - a.max);
+    box.replaceChildren(
+      h('div', { class: 'kpis' }, ...sum.map(([s, n, label, sub, cls]) => { const el = kpi(label, String(n), sub, n ? cls : ''); el.classList.add('link'); el.tabIndex = 0; el.onclick = () => fvGo(s); return el; })),
+      sec('Combustível', fuelRows.length + (f?.sensors?.length ?? 0), 'combustivel', h('div',
+        f?.sensors?.length ? h('p', { class: 'small' }, chip('warn', 'centralina não deteta'), ' ', f.sensors.map((s) => s.plate).join(', ')) : null,
+        fuelRows.length ? table(['Data', 'Viatura', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo'], fuelRows.slice(0, 15).map((r) => h('tr',
+          td(fleetWhen(new Date(r.at))), h('td', h('b', r.plate ?? r.label), h('div', { class: 'muted small' }, r.model || '')), td(num(r.litres, 1), true), td(r.detected == null ? '—' : num(r.detected, 1), true),
+          h('td', r.reasons.map((x) => chip('bad', FU_REASON[x] ?? x)))))) : h('p', { class: 'muted small' }, f ? 'Sem alertas de combustível neste período.' : 'Sem extrato importado para este período.'),
+        fuelRows.length > 15 ? h('p', { class: 'small muted' }, `+${fuelRows.length - 15} — ver todos em Combustível.`) : null)),
+      sec('Quilometragem', k && !k.tripsPending ? k.alerts.length : 0, 'quilometragem', k?.alerts?.length
+        ? table(['Viatura', 'Regra', { t: 'Km na janela', n: true }, { t: 'Km/dia', n: true }], k.alerts.map((a) => h('tr',
+          h('td', h('b', a.plate), h('div', { class: 'muted small' }, a.model || '')), td(ruleLabel({ km: a.limit, days: a.days })), td(num(a.km, 0), true), td(num(a.perDay, 0), true))))
+        : h('p', { class: 'muted small' }, k?.rules?.some((r) => r.active) ? 'Nenhuma viatura acima dos limites.' : 'Sem regras ativas — crie-as em Configurações.')),
+      sec(`Paradas há mais de ${d.stopH} h`, stopped.length, 'paradas', stopped.length
+        ? table(['Viatura', 'Parada há', 'Estado'], stopped.map((v) => h('tr', h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '')), td(hoursLabel(v.stoppedH)),
+          h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('', 'com sinal')))))
+        : h('p', { class: 'muted small' }, 'Nenhuma.')),
+      sec('Pico de velocidade ≥ 140 km/h', fast.length, 'viaturas', fast.length
+        ? table(['Viatura', { t: 'Pico', n: true }, { t: 'Acima do limite', n: true }], fast.map((v) => h('tr', { class: 'link', onclick: () => fvOpenRoute(v.plate) }, h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '')), h('td', { class: `n${speedCls(v.max)}` }, `${v.max} km/h`), td(v.overPct == null ? '—' : `${fmt1(v.overPct)}%`, true))))
+        : h('p', { class: 'muted small' }, 'Nenhuma.')),
+      sec('Viagens sem cartão de condutor', NC.total, 'semcartao', h('p', { class: 'small' }, `${NC.total} viagens (${num(NC.km, 0)} km) sem motorista identificado neste período. Abra «Sem cartão» para ver por viatura.`)));
+  })();
+}
+
+/** Rotas: escolher viatura (pesquisa por matrícula/modelo) e ver o percurso por dia, semana ou período. */
+function fvRotas(pane, V, from, to) {
+  const box = h('div');
+  const opts = V.slice().sort((a, b) => a.plate.localeCompare(b.plate));
+  const pick = h('select', { 'aria-label': 'Viatura', style: 'min-width:260px', onchange: () => show() });
+  const fill = (q = '') => {
+    const k = plain(q).replace(/[\s-]/g, ''), cur = pick.value || mem.fvRoute?.plate || '';
+    const list = opts.filter((v) => !k || plain(`${v.plate} ${v.model}`).replace(/[\s-]/g, '').includes(k));
+    pick.replaceChildren(h('option', { value: '' }, list.length ? 'Escolher viatura…' : 'Nenhuma viatura encontrada'),
+      ...list.map((v) => h('option', { value: v.plate, selected: v.plate === cur || (list.length === 1 && !!k) }, v.model ? `${v.plate} · ${v.model}` : v.plate)));
+  };
+  const find = h('input', { type: 'search', placeholder: 'Pesquisar matrícula ou modelo', 'aria-label': 'Pesquisar viatura', style: 'width:240px', oninput: (e) => { fill(e.target.value); if (pick.value) show(); } });
+  const show = () => {
+    const v = V.find((x) => x.plate === pick.value);
+    if (!v) { box.replaceChildren(h('p', { class: 'muted' }, 'Escolha uma viatura para ver a rota.')); return; }
+    const day = mem.fvRoute?.plate === v.plate ? mem.fvRoute.day : null;
+    mem.fvRoute = { plate: v.plate, day }; remember();
+    fleetRoute(box, v, day, from, to);
+  };
+  fill();
+  pane.append(h('div', { class: 'toolbar' }, find, pick), box);
+  setTimeout(show, 0);
 }
 
 // ---------- Combustível (separador do Rastreio): extrato Cepsa/Moeve × abastecimentos da centralina Cartrack ----------
@@ -1448,20 +1643,23 @@ function fuelPane(pane, from, to, openRoute) {
   const key = `${+from}|${+to}`;
   const box = h('div', h('p', { class: 'muted' }, 'A carregar o combustível…'));
   const msg = h('div', { 'aria-live': 'polite' });
-  const file = h('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Ficheiro do extrato Cepsa' });
+  const file = h('input', { type: 'file', hidden: true, accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Ficheiro do extrato Cepsa', onchange: () => go.click() });
   const go = h('button', { class: 'btn', type: 'button', onclick: async () => {
     const f = file.files?.[0];
-    if (!f) { msg.replaceChildren(alert('warn', 'Escolha primeiro o ficheiro «transacciones-cepsa-….xlsx».')); return; }
+    if (!f) { file.click(); return; }
     go.disabled = true; msg.replaceChildren(h('p', { class: 'muted small' }, 'A importar…'));
     try {
       const r = await api('POST', '/api/frota/combustivel/importar', { file: await fileToB64(f), name: f.name });
       msg.replaceChildren(alert('ok', `Extrato importado: ${r.added} transações novas${r.repeated ? `, ${r.repeated} já existiam (ignoradas)` : ''}${r.badRows ? `, ${r.badRows} linhas sem data/matrícula/litros` : ''}. De ${fleetWhen(new Date(r.from))} a ${fleetWhen(new Date(r.to))}.`));
       file.value = ''; fuCache = null; load();
     } catch (e) { msg.replaceChildren(alert('bad', e.message)); } finally { go.disabled = false; }
-  } }, icon('plus'), ' Importar extrato Cepsa');
-  pane.append(h('div', { class: 'toolbar' }, file, go, h('span', { class: 'small muted' }, 'Ficheiro .xlsx exportado do portal Cepsa/Moeve. Importar de novo o mesmo extrato não duplica.')), msg, box);
+  } }, icon('upload'), ' Importar extrato');
+  go.title = 'Ficheiro .xlsx exportado do portal Cepsa/Moeve. Importar de novo o mesmo extrato não duplica.';
+  pane.append(file, msg, box);
+  fuelPane.importBtn = go;
 
   const load = async () => {
+    await null; // com cache a resposta é imediata: esperar que a secção já esteja na página
     let d;
     try { d = fuCache?.key === key ? fuCache.data : await api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`); fuCache = { key, data: d }; }
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
@@ -1474,7 +1672,7 @@ function fuelPane(pane, from, to, openRoute) {
 
 function fuelBody(d, reload, openRoute) {
   const T = d.totals, R = d.rows;
-  if (!T.imported) return h('p', { class: 'muted' }, 'Ainda não há extratos importados. Use «Importar extrato Cepsa» acima.');
+  if (!T.imported) return h('div', h('p', { class: 'muted' }, 'Ainda não há extratos importados.'), fuelPane.importBtn ?? null);
   mem.fuTab ??= 'alertas';
   const alerts = R.filter((r) => r.status === 'alerta').sort((a, b) => (a.at < b.at ? 1 : -1));
   const toLink = d.suggestions.sort((a, b) => b.of - a.of);
@@ -1579,13 +1777,12 @@ function fuelBody(d, reload, openRoute) {
   const pct = T.checkable ? Math.round((T.ok / T.checkable) * 100) : null;
   return h('div', plateList,
     d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina para este período: faltam ${d.fills.pending} dia(s) (cerca de 1 min por dia). Até lá, alguns abastecimentos aparecem como «pago sem abastecimento»; atualiza sozinho.`) : null,
-    h('div', { class: 'kpis' },
-      kpi('Abastecimentos', String(T.groups), `${T.tx} linhas do extrato`),
-      kpi('Litros', num(T.litres, 0), 'sem AdBlue'),
-      kpi('Valor', eur(T.amount, 0), 'montante das operações'),
-      kpi('Conferem com a Cartrack', pct == null ? '—' : `${pct}%`, `${T.ok} de ${T.checkable} verificáveis`),
-      kpi('Alertas', String(T.alerts), 'ver separador Alertas', T.alerts ? 'bad' : ''),
-      kpi('Cartões por associar', String(T.toLink), 'genéricos/administrativos', T.toLink ? 'bad' : '')),
+    h('div', { class: 'fvstrip' },
+      h('span', h('b', String(T.groups)), ' abastecimentos'), h('span', h('b', num(T.litres, 0)), ' L'), h('span', h('b', eur(T.amount, 0))),
+      h('span', { title: `${T.ok} de ${T.checkable} verificáveis` }, h('b', pct == null ? '—' : `${pct}%`), ' conferem com a Cartrack'),
+      h('a', { href: '#', class: T.alerts ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'alertas'; remember(); render(); } }, h('b', String(T.alerts)), ' alertas'),
+      h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões por associar'),
+      h('span', { class: 'fvgrow' }), fuelPane.importBtn ?? null),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
 }
@@ -1598,15 +1795,11 @@ function fuTable(rows, cardCell, vehCell, litresCells, stChip, routeBtn) {
 // ---------- Quilometragem (separador do Rastreio) e Configurações da frota (regras «X km em N dias») ----------
 let kmCache = null; // { at, data }
 /** Contador no separador «Quilometragem» (viaturas com alerta por tratar). */
-const kmTabLbl = () => (kmCache && !kmCache.data.tripsPending && kmCache.data.alerts.length ? `Quilometragem (${kmCache.data.alerts.length})` : 'Quilometragem');
-function kmTabCount() { const b = [...document.querySelectorAll('.fvtabs button')].find((x) => x.textContent.startsWith('Quilometragem')); if (b) b.textContent = kmTabLbl(); }
+const kmTabCount = () => fvBadges();
 const ruleLabel = (r) => `${num(r.km, 0)} km em ${r.days} dias`;
 
 /** Janela «Configurações da frota»: regras de alerta de quilometragem (master e gestores). */
-function fleetSettings(onDone) {
-  // atualiza a página só ao fechar a janela (e só se algo mudou)
-  let changed = false;
-  const onChange = () => { changed = true; };
+function fleetSettingsBody(onChange) {
   const list = h('div', h('p', { class: 'muted' }, 'A carregar…'));
   const draw = async () => {
     let d;
@@ -1629,8 +1822,7 @@ function fleetSettings(onDone) {
       ...d.rules.map(row), h('h3', 'Nova regra'), row(null));
   };
   draw();
-  dialog('Configurações da frota', h('div', { class: 'kmset' }, h('h3', 'Alertas de quilometragem'), list, h('h3', 'Combustível de cada viatura'), fuelTypesSection(onChange)))
-    .addEventListener('close', () => { if (changed) onDone?.(); });
+  return h('div', { class: 'kmset' }, h('section', { class: 'fvset' }, h('h2', 'Alertas de quilometragem'), list), h('section', { class: 'fvset' }, h('h2', 'Combustível de cada viatura'), fuelTypesSection(onChange)));
 }
 
 /** Combustível de cada viatura (a Cartrack não o indica): usado no alerta «combustível errado». Pré-preenchido com a sugestão dos extratos. */
@@ -1666,6 +1858,7 @@ function kmPane(pane, openRoute) {
   const box = h('div', h('p', { class: 'muted' }, 'A carregar a quilometragem…'));
   pane.append(box);
   const load = async (force = false) => {
+    await null; // idem: com cache, esperar que a secção já esteja na página
     let d;
     try { d = !force && kmCache && Date.now() - kmCache.at < 60e3 ? kmCache.data : await api('GET', '/api/frota/km'); kmCache = { at: Date.now(), data: d }; }
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
@@ -1682,7 +1875,7 @@ function kmPane(pane, openRoute) {
       note.focus();
     };
     box.replaceChildren(
-      h('div', { class: 'toolbar' }, h('button', { class: 'btn sm', type: 'button', onclick: () => fleetSettings(() => load(true)) }, icon('gear'), ' Configurações da frota'),
+      h('div', { class: 'toolbar' }, h('a', { class: 'btn sm ghost', href: '#/rastreioviaturas/configuracoes' }, icon('gear'), ' Editar regras'),
         h('span', { class: 'small muted' }, rules.length ? `Regras ativas: ${rules.map(ruleLabel).join(' · ')}` : 'Ainda não há regras: abra «Configurações da frota» para criar (ex.: 5 000 km em 30 dias).')),
       h('h3', `Viaturas acima do limite (${d.alerts.length})`),
       d.alerts.length ? table(['Viatura', 'Regra', { t: 'Km na janela', n: true }, { t: 'Km/dia', n: true }, 'Desde', 'Tratar'], d.alerts.map((a) => {
@@ -3086,6 +3279,16 @@ function side(route) {
   const curHouse = /^casa\/(\d+)$/.exec(route); const hd = curHouse && house(Number(curHouse[1]))?.delegation;
   const link = (r, label, ic) => h('a', { href: `#/${r}`, 'aria-current': route === r || (hd && r === `d/${hd}`) ? 'page' : null }, icon(ic), h('span', { class: 'lbl' }, label));
   const pref = document.documentElement.dataset.themePref || 'auto';
+  const foot = () => h('div', { class: 'foot' },
+      isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
+      h('div', { class: 'theme' }, h('span', { class: 'lbl' }, 'Tema'), seg([['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'auto']], pref, (v) => window.setTheme(v), 'icons')),
+      h('div', { class: 'me' },
+        h('div', { class: 'avatar sm' }, initials(user.name)),
+        h('div', { class: 'who' }, h('b', user.name), h('span', isMaster() ? `Master · a ver como ${ROLE_LABEL[role()]}` : roleText(user)), RO() ? h('span', { class: 'chip' }, 'Só leitura') : null),
+        h('button', { class: 'btn ghost icon-btn', title: 'Mudar palavra-passe', 'aria-label': 'Mudar palavra-passe', onclick: () => openOwnPassword() }, icon('lock')),
+        h('button', { class: 'btn ghost icon-btn', title: 'Sair', 'aria-label': 'Sair', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); user = null; session.csrf = null; location.hash = '#/'; render(); } }, icon('logout'))));
+  document.body.classList.toggle('fleetmode', isFleetRoute(route) && canFleet());
+  if (isFleetRoute(route) && canFleet()) { fleetSide(el, route, foot()); return; }
   el.append(
     h('a', { class: 'brand', href: '#/' }, h('img', { src: '/logo.jpg', alt: '', width: 32, height: 32 }), h('span', 'Fonsat', h('small', 'Alojamentos'))),
     isDir() ? h('nav', { 'aria-label': 'Principal' },
@@ -3100,14 +3303,7 @@ function side(route) {
       RO() ? null : (() => { const n = pendingReviews().length; const a = link('correcoes', 'Correções', 'list'); if (n) a.append(h('span', { class: 'navbadge', title: `${n} por aplicar` }, String(n))); return a; })(),
       isMaster() ? link('utilizadores', 'Utilizadores', 'users') : null,
       null),
-    h('div', { class: 'foot' },
-      isMaster() ? h('div', { class: 'theme viewas' }, h('span', { class: 'lbl' }, 'Ver como'), seg(VIEWS, role(), (v) => { mem.viewAs = v; remember(); location.hash = '#/'; render(); })) : null,
-      h('div', { class: 'theme' }, h('span', { class: 'lbl' }, 'Tema'), seg([['light', 'Claro', 'sun'], ['dark', 'Escuro', 'moon'], ['auto', 'Automático', 'auto']], pref, (v) => window.setTheme(v), 'icons')),
-      h('div', { class: 'me' },
-        h('div', { class: 'avatar sm' }, initials(user.name)),
-        h('div', { class: 'who' }, h('b', user.name), h('span', isMaster() ? `Master · a ver como ${ROLE_LABEL[role()]}` : roleText(user)), RO() ? h('span', { class: 'chip' }, 'Só leitura') : null),
-        h('button', { class: 'btn ghost icon-btn', title: 'Mudar palavra-passe', 'aria-label': 'Mudar palavra-passe', onclick: () => openOwnPassword() }, icon('lock')),
-        h('button', { class: 'btn ghost icon-btn', title: 'Sair', 'aria-label': 'Sair', onclick: async () => { await api('POST', '/api/auth/logout', {}).catch(() => {}); user = null; session.csrf = null; location.hash = '#/'; render(); } }, icon('logout')))));
+    foot());
 }
 
 let lastRoute = null;
@@ -3121,15 +3317,15 @@ function render() {
   if (!D && !user.mustChange) { main.replaceChildren(h('p', { class: 'muted' }, 'A carregar…')); return; }
   if (user.mustChange) { document.getElementById('side').replaceChildren(); document.body.classList.add('anon'); main.replaceChildren(viewNewPassword()); return; }
   // diretor: só a Visão do Diretor, o mapa, as fichas e as suas definições
-  if (route === 'rastreioviaturas' && !canFleet()) route = '';
-  if (isDir() && !(route === 'rastreioviaturas' && canFleet()) && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
+  if (isFleetRoute(route) && !canFleet()) { route = ''; history.replaceState(null, '', '#/'); }
+  if (isDir() && !(isFleetRoute(route) && canFleet()) && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
   if ((route === 'utilizadores' && !isMaster()) || (route === 'historico' && noAudit())) route = '';
   document.getElementById('tip')?.setAttribute('hidden', '');
   if (!seesAll() && (route === '' || (/^d\//.test(route) && route !== `d/${user.delegation}`))) { route = `d/${user.delegation}`; history.replaceState(null, '', `#/${route}`); }
   side(route);
   const mh = /^casa\/(\d+)$/.exec(route), md = /^d\/(\w+)$/.exec(route);
   const node = mh ? viewHouse(Number(mh[1])) : md && D.delegations.some(([k]) => k === md[1]) ? viewDelegation(md[1])
-    : route === 'rastreioviaturas' ? viewFleetPage() : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
+    : isFleetRoute(route) ? viewFleetPage(fvSec(route)) : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
   // animação de entrada só quando muda de página; mensagens de confirmação só animam a primeira vez
   const routeChanged = route !== lastRoute; lastRoute = route;
   node.classList?.toggle('enter', routeChanged);
