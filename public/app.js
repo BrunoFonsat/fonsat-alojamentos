@@ -1312,7 +1312,7 @@ function fvAlertCounts(d, k, f) {
   const add = (key, sec, label, list, sub) => { if (on(key)) out.push({ key, sec, label, n: list == null ? null : Array.isArray(list) ? list.length : list, list: Array.isArray(list) ? list : null, sub }); };
   const fx = f && f.totals.tx ? f : null; // período sem transações do extrato: não há nada para conferir
   add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) : null,
-    fx ? `${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões por associar` : 'sem extrato neste período');
+    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões por associar` : 'sem extrato importado');
   add('quilometragem', 'quilometragem', 'Quilometragem', k && !k.tripsPending ? k.alerts : null, k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas');
   add('parada', 'paradas', `Paradas há +${d.stopH} h`, V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH), 'viaturas sem andar');
   add('sem_sinal', 'paradas', `Sem sinal há +${d.silentLimitH ?? d.stopH} h`, V.filter((v) => v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH)), 'centralina sem comunicar');
@@ -1405,7 +1405,7 @@ function viewFleetPage(sec) {
     // contadores da lateral: quilometragem e combustível em segundo plano
     if (!kmCache) api('GET', '/api/frota/km').then((k) => { if (!k.tripsPending) { kmCache = { at: Date.now(), data: k }; fvBadges(); } }).catch(() => {});
     const fk = `${+from}|${+to}`;
-    if (fuCache?.key !== fk) api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`).then((f) => { if (!fuCache || fuCache.key !== fk) fuCache = { key: fk, data: f }; fvBadges(); }).catch(() => {});
+    if (fuCache?.key !== fk) fuelFetch(from, to).then((f) => { if (!fuCache || fuCache.key !== fk) fuCache = { key: fk, data: f }; fvBadges(); }).catch(() => {});
     // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
     if (d.fills.pending && !d.fills.error) { const again = () => { if (!page.isConnected) return; if (editing(page)) { setTimeout(again, 20000); return; } fvCache = null; load(); }; setTimeout(again, 20000); }
   };
@@ -1572,7 +1572,7 @@ async function fvAlertSummary(d, stopped, from, to) {
   const fk = `${+from}|${+to}`;
   const [k, f] = await Promise.all([
     kmCache && !kmCache.data.tripsPending ? kmCache.data : api('GET', '/api/frota/km').then((x) => { if (!x.tripsPending) kmCache = { at: Date.now(), data: x }; return x; }).catch(() => null),
-    fuCache?.key === fk ? fuCache.data : api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`).then((x) => { fuCache = { key: fk, data: x }; return x; }).catch(() => null)]);
+    fuCache?.key === fk ? fuCache.data : fuelFetch(from, to).then((x) => { fuCache = { key: fk, data: x }; return x; }).catch(() => null)]);
   fvBadges();
   return fvAlertCounts(d, k, f).map((c) => [c.sec, c.n ?? '—', c.label, c.sub, 'bad']);
 }
@@ -1685,6 +1685,17 @@ const FU_KIND = { matricula: 'Com matrícula', generico: 'Genérico', administra
 const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina', eletrico: 'elétrico' };
 const FU_TYPE = { gasoleo: 'Gasóleo', gasolina: 'Gasolina', eletrico: 'Elétrico' };
 let fuCache = null; // { key, data }
+const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+/** Relatório de combustível do período; se o período não tiver transações do extrato, mostra o mês do último extrato importado (fallback = «outubro de 2026»). */
+async function fuelFetch(from, to) {
+  const q = (a, b) => api('GET', `/api/frota/combustivel?from=${encodeURIComponent(a)}&to=${encodeURIComponent(b)}`);
+  const d = await q(from.toISOString(), to.toISOString());
+  if (d.totals.tx || !d.lastStatement) return d;
+  const x = await q(d.lastStatement.from, d.lastStatement.to);
+  const [y, m] = d.lastStatement.month.split('-').map(Number);
+  x.fallback = { label: `${MONTHS_PT[m - 1]} de ${y}`, from: d.lastStatement.from, to: d.lastStatement.to };
+  return x;
+}
 const fileToB64 = (f) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => ko(new Error('Não foi possível ler o ficheiro.')); r.readAsDataURL(f); });
 
 function fuelPane(pane, from, to, openRoute) {
@@ -1709,7 +1720,7 @@ function fuelPane(pane, from, to, openRoute) {
   const load = async () => {
     await null; // com cache a resposta é imediata: esperar que a secção já esteja na página
     let d;
-    try { d = fuCache?.key === key ? fuCache.data : await api('GET', `/api/frota/combustivel?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`); fuCache = { key, data: d }; }
+    try { d = fuCache?.key === key ? fuCache.data : await fuelFetch(from, to); fuCache = { key, data: d }; }
     catch (e) { box.replaceChildren(alert('bad', e.message)); return; }
     if (!box.isConnected) return;
     box.replaceChildren(fuelBody(d, () => { fuCache = null; load(); }, openRoute));
@@ -1823,7 +1834,9 @@ function fuelBody(d, reload, openRoute) {
   if (mem.fuTab === 'todas') add(fuTable(R.slice().sort((a, b) => (a.at < b.at ? 1 : -1)), cardCell, vehCell, litresCells, stChip, routeBtn));
 
   const pct = T.checkable ? Math.round((T.ok / T.checkable) * 100) : null;
-  return h('div', plateList,
+  const fb = d.fallback ? alert('info', h('span', `O período escolhido (${fvPeriodText()}) ainda não tem extrato da Cepsa. A mostrar ${d.fallback.label} — o último extrato importado. `,
+    h('button', { class: 'btn sm', type: 'button', onclick: () => { const last = new Date(+new Date(d.fallback.to) - 864e5); mem.fvDays = 'p'; mem.fvFrom = d.fallback.from.slice(0, 10); mem.fvTo = isoDay(last); remember(); render(); } }, `Mudar o período para ${d.fallback.label}`))) : null;
+  return h('div', plateList, fb,
     d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina para este período: faltam ${d.fills.pending} dia(s) (cerca de 1 min por dia). Até lá, alguns abastecimentos aparecem como «pago sem abastecimento»; atualiza sozinho.`) : null,
     h('div', { class: 'fvstrip' },
       h('span', h('b', String(T.groups)), ' abastecimentos'), h('span', h('b', num(T.litres, 0)), ' L'), h('span', h('b', eur(T.amount, 0))),

@@ -168,6 +168,14 @@ export async function setVehicleFuel(db, user, body) {
   return { ok: true, saved: items.length };
 }
 
+/** Mês do extrato mais recente importado ({ from, to } em UTC, mês civil) — para quando o período escolhido não tem transações. */
+async function lastStatement(db) {
+  const r = await db.get('SELECT MAX(at) AS b FROM fuel_tx');
+  if (!r?.b) return null;
+  const b = new Date(r.b), from = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), 1)), to = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth() + 1, 1));
+  return { from: from.toISOString(), to: to.toISOString(), month: from.toISOString().slice(0, 7) };
+}
+
 export async function fuelReport(db, q) {
   const to = q.to ? new Date(q.to) : new Date(), from = q.from ? new Date(q.from) : new Date(+to - 31 * DAY);
   if (Number.isNaN(+from) || Number.isNaN(+to) || from >= to) throw fail(422, 'Período inválido.');
@@ -280,6 +288,7 @@ export async function fuelReport(db, q) {
     totals: { tx: tx.length, groups: out.length, litres: sum(() => true), amount: Math.round(out.reduce((s, r) => s + r.amount, 0) * 100) / 100,
       ok: out.filter((r) => r.status === 'ok').length, alerts: out.filter((r) => r.status === 'alerta').length, toLink: new Set(out.filter((r) => r.status === 'por_associar').map((r) => r.label)).size,
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
+    lastStatement: await lastStatement(db),
     rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
   };
