@@ -375,6 +375,14 @@ const msgBox = () => h('div', { class: 'full', 'aria-live': 'polite' });
 // ---------- mapa (OpenStreetMap + Leaflet) ----------
 function makeMap(el, center, zoom) {
   const m = L.map(el, { scrollWheelZoom: true }).setView(center, zoom);
+  // touchpad do portátil: dois dedos a arrastar movem o mapa; a pinça (abrir/fechar) e a roda do rato continuam a dar zoom
+  el.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return; // pinça: o navegador manda-a com Ctrl e o Leaflet faz o zoom
+    const wheelMouse = e.deltaMode !== 0 || (e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 50);
+    if (wheelMouse) return; // roda do rato: zoom como antes
+    e.preventDefault(); e.stopImmediatePropagation();
+    m.panBy([e.deltaX, e.deltaY], { animate: false });
+  }, { capture: true, passive: false });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
   maps.push(m);
   return m;
@@ -927,7 +935,7 @@ function viewDashboard() {
     h('div', { class: 'head' }, h('div', h('h1', 'Painel'), h('div', { class: 'sub' }, `Todas as delegações · hoje, ${dateLabel(today())}`)),
       h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#/mapa', onclick: () => { mem.mapDel = ''; remember(); } }, icon('map'), 'Mapa'),
         // Viaturas: abre o mesmo mapa só com as viaturas da Cartrack (alojamentos desligados)
-        isMaster() ? h('a', { class: 'btn', href: '#/mapa', onclick: () => { Object.assign(mem, { mapDel: '', fleetOn: true, housesOn: false }); remember(); } }, icon('truck'), 'Viaturas') : null)),
+        isMaster() ? h('a', { class: 'btn', href: '#/mapa', onclick: () => { Object.assign(mem, { mapDel: '', mapOnly: 'v' }); remember(); } }, icon('truck'), 'Viaturas') : null)),
     kpiRow(T, monthLabel(thisMonth()), D.houses),
     reviewAlert(),
     weeklyPanel(active),
@@ -1248,10 +1256,24 @@ function postosLayer(m, chk, onCount) {
   apply();
 }
 
-// Protótipos do novo «Mapa operacional» (só local, para escolher): A = como o esboço, B = painel lateral, C = controlos por cima do mapa
-const MAP_PROTOS = [['a', 'A · Como o esboço'], ['b', 'B · Painel lateral'], ['c', 'C · Sobre o mapa']];
+// Mapa operacional: filtros numa linha, cartões Viaturas / Alojamentos / Postos com interruptor, mapa claro por baixo
+const IBERIA = [[36.0, -9.5], [43.8, 3.3]]; // Portugal e Espanha inteiros
+/** Mar e rios num azul claro: só puxa o azul do que já é azulado (água); terra e estradas ficam iguais. */
+function seaFilter() {
+  if (document.getElementById('mapsea')) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true'); svg.style.position = 'absolute';
+  const f = document.createElementNS(NS, 'filter'); f.id = 'mapsea'; f.setAttribute('color-interpolation-filters', 'sRGB');
+  const cm = document.createElementNS(NS, 'feColorMatrix'); cm.setAttribute('type', 'matrix');
+  cm.setAttribute('values', '1.7 0 -0.7 0 0  -0.15 1 0.15 0 0  -1.3 0 2.3 0 0  0 0 0 1 0');
+  f.append(cm); svg.append(f); document.body.append(svg);
+}
 function viewMap() {
-  const proto = MAP_PROTOS.some(([k]) => k === mem.mapProto) ? mem.mapProto : 'a';
+  // ao entrar no mapa: tudo ligado (viaturas, alojamentos e postos); o botão «Viaturas» do Painel abre só as viaturas
+  if (lastRoute !== 'mapa') {
+    const onlyV = mem.mapOnly === 'v';
+    Object.assign(mem, { fleetOn: true, housesOn: !onlyV, postosOn: !onlyV, mapOnly: '' }); remember();
+  }
   const del = seesAll() ? mem.mapDel : user.delegation;
   const scope = D.houses.filter((x) => !del || x.delegation === del);
   const regions = [...new Set(scope.map((x) => x.region).filter(Boolean))].sort();
@@ -1264,7 +1286,7 @@ function viewMap() {
   const fleetOk = isMaster();
   const el = h('div', { class: 'map soft' });
   const panel = h('aside', { class: 'panel mapside', hidden: true, 'aria-live': 'polite' });
-  const wrap = h('div', { class: `mapwrap mp-${proto}` }, el, panel);
+  const wrap = h('div', { class: 'mapwrap' }, el, panel);
   const status = h('div', { class: 'small muted', 'aria-live': 'polite' });
   const missing = h('div');
   const showMissing = () => {
@@ -1276,7 +1298,7 @@ function viewMap() {
   const tog = (checked, label) => { const i = h('input', { type: 'checkbox', role: 'switch', checked, 'aria-label': label }); return [i, h('label', { class: 'mtog' }, i, h('span', { class: 'knob' }))]; };
   const [chkV, togV] = tog(mem.fleetOn !== false, 'Mostrar viaturas');
   const [chkH, togH] = tog(mem.housesOn !== false, 'Mostrar alojamentos');
-  const [chkP, togP] = tog(mem.postosOn === true, 'Mostrar postos Cepsa / Moeve');
+  const [chkP, togP] = tog(mem.postosOn !== false, 'Mostrar postos Cepsa / Moeve');
   const nV = h('span', { class: 'mcn' }, '…'), nH = h('span', { class: 'mcn' }), nP = h('span', { class: 'mcn' }, '1 702');
   const vInfo = h('div', { class: 'small muted mcinfo', 'aria-live': 'polite' });
   const live = h('span', { class: 'mlive', hidden: true });
@@ -1304,13 +1326,15 @@ function viewMap() {
       h('span', { class: 'muted small' }, 'AST Astúrias · CAT Catalunha · POR Porto')));
   mounts.push(() => {
     if (!window.L) { el.replaceChildren(alert('bad', 'Não foi possível carregar o mapa.')); return; }
-    const m = makeMap(el, del ? DEL_CENTER[del] : [41.9, -4.5], del ? 8 : 6);
+    seaFilter();
+    const m = makeMap(el, del ? DEL_CENTER[del] : [40, -3.5], del ? 8 : 6);
+    if (!del) m.fitBounds(IBERIA);
     m.zoomControl.setPosition('bottomright');
     // ecrã inteiro + legenda, por cima do mapa
     const Ctl = L.Control.extend({ onAdd: () => { const d = h('div', { class: 'leaflet-bar mfs' }, h('a', { href: '#', role: 'button', title: 'Ecrã inteiro', 'aria-label': 'Ecrã inteiro', onclick: (e) => { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen(); else wrap.requestFullscreen?.(); } }, '⛶')); L.DomEvent.disableClickPropagation(d); return d; } });
     new Ctl({ position: 'topright' }).addTo(m);
     const Lg = L.Control.extend({ onAdd: () => { L.DomEvent.disableClickPropagation(legend); L.DomEvent.disableScrollPropagation(legend); return legend; } });
-    new Lg({ position: proto === 'c' ? 'bottomleft' : 'topright' }).addTo(m);
+    new Lg({ position: 'topright' }).addTo(m);
     document.addEventListener('fullscreenchange', () => setTimeout(() => m.invalidateSize(), 50));
     const group = pinGroup().addTo(m);
     const closePanel = () => { panel.hidden = true; wrap.classList.remove('open'); m.invalidateSize(); };
@@ -1345,7 +1369,7 @@ function viewMap() {
     hq.addEventListener('input', () => { clearTimeout(hqT); hqT = setTimeout(() => { mem.mapHq = hq.value; remember(); clearBtn.disabled = !hq.value && !filtersOn; drawHouses(true); }, 250); });
     const applyH = () => { mem.housesOn = chkH.checked; remember(); if (chkH.checked) group.addTo(m); else group.remove(); hq.disabled = !chkH.checked; };
     chkH.addEventListener('change', applyH);
-    drawHouses(true); applyH();
+    drawHouses(!!del); applyH(); // sem delegação escolhida: fica a Península inteira
     showMissing();
     if (fleetOk) fleetLayer(m, { chk: chkV, q: vq, results: vres, stSel: vst,
       onInfo: (t, bad) => { vInfo.replaceChildren(bad ? h('span', { class: 'warn-t' }, t) : t); },
@@ -1356,29 +1380,15 @@ function viewMap() {
       } }, group);
     postosLayer(m, chkP, (n, err) => { nP.textContent = n == null ? '—' : num(n); if (err) nP.title = err; });
     const alive = () => maps.includes(m);
-    geocodeMissing(list, (x) => { if (houseHit(x, norm(hq.value.trim()))) { group.addLayer(pinFor(x)); m.fitBounds(group.getBounds().pad(0.15), { maxZoom: 14 }); } },
+    geocodeMissing(list, (x) => { if (houseHit(x, norm(hq.value.trim()))) group.addLayer(pinFor(x)); },
       (i, n) => { status.textContent = n ? `A localizar alojamentos no mapa pela morada… ${i} de ${n}` : ''; if (!n) showMissing(); }, alive);
   });
-  const protoBar = h('div', { class: 'protobar' }, h('span', 'Protótipo (só local):'),
-    seg(MAP_PROTOS.map(([k, l]) => [k, l, null]), proto, (v) => { mem.mapProto = v; remember(); render(); }));
   const title = h('div', { class: 'head mhead' },
     h('div', h('div', { class: 'mtitle' }, h('h1', 'Mapa operacional'), live),
       h('div', { class: 'sub' }, `${list.length} de ${scope.length} alojamentos${del ? ` · ${delLabel(del)}` : ''}${!seesAll() ? ' · só a sua delegação' : ''}`)),
     canFleet() && !isDir() ? h('a', { class: 'btn', href: '#/rastreioviaturas', target: '_blank', rel: 'noopener', title: 'Abre noutro separador' }, icon('map'), ' Rastreio de viaturas ↗') : null);
   const filterRow = h('div', { class: 'mfilters' }, tabs, regionSel, clearBtn);
-  if (proto === 'a') {
-    return h('div', { class: 'mapop' }, protoBar, title, filterRow,
-      h('div', { class: 'mcards' }, cardV, cardH, cardP), wrap, status, missing);
-  }
-  if (proto === 'b') {
-    return h('div', { class: 'mapop' }, protoBar, title,
-      h('div', { class: 'mside-layout' }, h('div', { class: 'mside' }, filterRow, cardV, cardH, cardP), h('div', { class: 'mmain' }, wrap, status)), missing);
-  }
-  // C: o mapa ocupa tudo; filtros e cartões flutuam por cima, à esquerda, e recolhem-se
-  const float = h('div', { class: 'mfloat' }, h('details', { open: mem.mapFloat !== false, ontoggle: (e) => { mem.mapFloat = e.target.open; remember(); } },
-    h('summary', 'Filtros e camadas'), filterRow, cardV, cardH, cardP));
-  wrap.prepend(float);
-  return h('div', { class: 'mapop' }, protoBar, title, wrap, status, missing);
+  return h('div', { class: 'mapop' }, title, filterRow, h('div', { class: 'mcards' }, cardV, cardH, cardP), wrap, status, missing);
 }
 
 // ---------- ficha da casa ----------
