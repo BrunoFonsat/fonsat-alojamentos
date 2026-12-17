@@ -1890,7 +1890,7 @@ function fvFronteiras(pane, V, from, to) {
     const draw = () => {
       const O = mem.fxO, D = mem.fxD, list = C.filter((t) => t.o === O && t.d === D);
       const pairs = new Map(); for (const t of C) { const k = `${t.o}>${t.d}`; pairs.set(k, (pairs.get(k) ?? 0) + 1); }
-      const countries = [...new Set(['PT', 'ES', ...C.flatMap((t) => [t.o, t.d])])];
+      const countries = [...new Set(['PT', 'ES', 'FR', 'AD', ...C.flatMap((t) => [t.o, t.d])])];
       const sel = (val, lbl, set) => h('select', { 'aria-label': lbl, onchange: (e) => { set(e.target.value); remember(); draw(); } }, countries.map((c) => h('option', { value: c, selected: c === val }, ctName(c))));
       const swap = h('button', { class: 'btn fxswap', type: 'button', title: 'Trocar o sentido', 'aria-label': 'Trocar o sentido', onclick: () => { [mem.fxO, mem.fxD] = [mem.fxD, mem.fxO]; remember(); draw(); } }, icon('swap'));
       // litros ≈ km × consumo médio da viatura (L/100 km de depósito a depósito)
@@ -1903,10 +1903,14 @@ function fvFronteiras(pane, V, from, to) {
       const nextCross = (t) => { const n = C.filter((x) => x.plate === t.plate && x.start > t.start).map((x) => x.start).sort()[0], cap = new Date(+new Date(t.end ?? t.start) + 48 * 36e5).toISOString(); return n && n < cap ? n : cap; };
       const dest = f ? R.filter((x) => x.plate && plates.has(x.plate) && fuelCountry(x.country) === D && list.some((t) => t.plate === x.plate && x.at >= (t.end ?? t.start) && x.at < nextCross(t))) : [];
       const dL = dest.reduce((a, x) => a + x.litres, 0), dE = dest.reduce((a, x) => a + (x.amount ?? 0), 0);
-      const others = [...pairs].filter(([k]) => k !== `${O}>${D}`).sort((a, b) => b[1] - a[1]);
       box.replaceChildren(
         h('div', { class: 'toolbar fxdir' }, h('span', { class: 'small muted' }, 'De'), sel(O, 'País de origem', (v) => { mem.fxO = v; }), swap, h('span', { class: 'small muted' }, 'para'), sel(D, 'País de destino', (v) => { mem.fxD = v; }),
-          others.length ? h('span', { class: 'small muted' }, ' Outros sentidos: ', ...others.map(([k, n]) => { const [a, b] = k.split('>'); return h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { mem.fxO = a; mem.fxD = b; remember(); draw(); } }, `${ctName(a)} → ${ctName(b)} (${n})`); })) : null),
+          null),
+        // faixa fixa com todos os sentidos (também os que têm 0); fora de Portugal/Espanha com viagens fica a vermelho
+        h('div', { class: 'fxpairs', role: 'group', 'aria-label': 'Sentidos' }, ...[...new Set(['PT>ES', 'ES>PT', 'ES>FR', 'FR>ES', 'ES>AD', 'AD>ES', ...pairs.keys()])].map((k) => {
+          const [a, b] = k.split('>'), n = pairs.get(k) ?? 0, abroad = ![a, b].every((c) => c === 'PT' || c === 'ES');
+          return h('button', { type: 'button', class: `fxpair${k === `${O}>${D}` ? ' on' : ''}${n ? '' : ' zero'}${n && abroad ? ' bad' : ''}`, 'aria-pressed': String(k === `${O}>${D}`), onclick: () => { mem.fxO = a; mem.fxD = b; remember(); draw(); } }, `${ctName(a)} → ${ctName(b)}`, h('b', String(n)));
+        })),
         h('div', { class: 'kpis fxkpis' },
           kpi('Viagens', String(list.length), `${ctName(O)} → ${ctName(D)}`),
           kpi('Viaturas', String(plates.size), 'diferentes'),
