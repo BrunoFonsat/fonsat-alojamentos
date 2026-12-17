@@ -64,6 +64,7 @@ const ICONS = {
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
   refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
   upload: 'M12 15V3M7 8l5-5 5 5M5 21h14',
+  download: 'M12 3v12M7 10l5 5 5-5M5 21h14',
   calendar: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
 };
@@ -1702,6 +1703,89 @@ async function fuelFetch(from, to) {
 }
 const fileToB64 = (f) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => ko(new Error('Não foi possível ler o ficheiro.')); r.readAsDataURL(f); });
 
+/** Relatório para PDF (imprimir → «Guardar como PDF»): viaturas que não coincidem com o cartão segundo o escritório, e cartões sem viatura. */
+function fuelPdfReport(d, R, cardName) {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const n0 = (v) => num(v, 0), e0 = (v) => eur(v, 0);
+  const day = (iso) => dateLabel(String(iso).slice(0, 10));
+  const fromD = d.fallback ? d.fallback.from : d.from, toD = new Date(+new Date(d.fallback ? d.fallback.to : d.to) - 1).toISOString();
+  const period = `${day(fromD)} a ${day(toD)}`;
+  const appTxt = (a) => (a.source === 'varias' ? 'O escritório tem este cartão em várias viaturas' : a.source === 'associado' ? `Associado na app a ${esc(a.plate)}` : a.source === 'cartao' ? `O cartão tem a matrícula ${esc(a.plate)}` : `Os abastecimentos coincidem com ${esc(a.plate)} (Cartrack)`);
+  // lista 1: o escritório diz «cartão X na viatura Y», a app indica outra coisa
+  const l1 = (d.officeMismatch ?? []).slice().sort((a, b) => a.office.plate.localeCompare(b.office.plate));
+  // lista 2: cartões com abastecimentos no período sem viatura (nem na folha do escritório nem associados na app)
+  const sug = new Map((d.suggestions ?? []).filter((s) => s.plate).map((s) => [s.label, s]));
+  const g = new Map();
+  for (const r of R.filter((x) => x.status === 'por_associar' && !d.officeByLabel?.[x.label])) {
+    const e = g.get(r.label) ?? { label: r.label, kind: r.kind, n: 0, l: 0, eur: 0, first: r.at, last: r.at };
+    e.n++; e.l += r.litres; e.eur += r.amount; if (r.at < e.first) e.first = r.at; if (r.at > e.last) e.last = r.at; g.set(r.label, e);
+  }
+  const l2 = [...g.values()].sort((a, b) => b.l - a.l);
+  const kindTxt = { generico: 'Genérico', administrativo: 'Administrativo', matricula: 'Com matrícula' };
+  const now = new Date();
+  const html = `<!doctype html><html lang="pt-PT"><head><meta charset="utf-8"><title>Fonsat — Cartões de combustível × viaturas — ${esc(period)}</title>
+<style>
+@page{size:A4;margin:16mm 14mm 18mm}
+@page{@bottom-right{content:"Página " counter(page) " de " counter(pages);font:9px system-ui,Segoe UI,Arial,sans-serif;color:#687684}}
+*{box-sizing:border-box}
+body{font:11px/1.45 system-ui,"Segoe UI",Arial,sans-serif;color:#17212b;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.top{display:flex;align-items:center;gap:14px;padding-bottom:12px;border-bottom:3px solid #0d857f}
+.top img{width:54px;height:54px;border-radius:10px}
+.brand{font-size:20px;font-weight:800;letter-spacing:.3px}.brand small{display:block;font-size:10px;font-weight:500;color:#687684;letter-spacing:0}
+.meta{margin-left:auto;text-align:right;color:#687684;font-size:10px}
+h1{font-size:18px;margin:16px 0 2px}.sub{color:#687684;margin:0 0 12px}
+.kpis{display:flex;gap:10px;margin:10px 0 18px}
+.kpi{flex:1;border:1px solid #e3e8ed;border-radius:10px;padding:10px 12px;background:#f8fafb}
+.kpi b{display:block;font-size:22px;line-height:1.1}.kpi.bad b{color:#d64545}.kpi.warn b{color:#c27c00}
+h2{font-size:13px;margin:18px 0 4px;padding:6px 10px;border-radius:8px;background:#e1f2f0;color:#0b6b66}
+h2.warn{background:#fff3dc;color:#8a5800}
+.note{color:#687684;margin:4px 0 8px}
+table{width:100%;border-collapse:collapse;page-break-inside:auto}
+th{text-align:left;font-size:9px;text-transform:uppercase;letter-spacing:.4px;color:#687684;border-bottom:1.5px solid #cfd8df;padding:6px 6px}
+td{padding:7px 6px;border-bottom:1px solid #e3e8ed;vertical-align:top}
+tr{page-break-inside:avoid}tbody tr:nth-child(even) td{background:#fafbfc}
+td.n,th.n{text-align:right;white-space:nowrap}
+.pl{font-weight:700;font-size:12px}.m{color:#687684;font-size:10px}
+.msg{font-weight:600}.msg .x{color:#d64545}
+.empty{padding:14px;border:1px dashed #cfd8df;border-radius:10px;color:#687684;text-align:center}
+.foot{margin-top:22px;padding-top:8px;border-top:1px solid #e3e8ed;color:#687684;font-size:9px;display:flex;justify-content:space-between}
+.bar{position:sticky;top:0;background:#17212b;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;font:13px system-ui,Segoe UI,Arial,sans-serif}
+.bar button{font:inherit;padding:6px 12px;border-radius:8px;border:0;background:#35b3aa;color:#05201d;font-weight:700;cursor:pointer}
+.page{padding:18px 22px;max-width:900px;margin:0 auto}
+@media print{.bar{display:none}.page{padding:0;max-width:none}}
+</style></head><body>
+<div class="bar">Relatório pronto. Na janela de impressão escolha «Guardar como PDF». <button onclick="print()">Imprimir / Guardar PDF</button></div>
+<div class="page">
+<div class="top"><img src="${location.origin}/logo.jpg" alt=""><div class="brand">Fonsat<small>Rastreio de viaturas · Combustível</small></div>
+<div class="meta">Emitido em ${esc(now.toLocaleDateString('pt-PT'))} às ${esc(now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }))}<br>por ${esc(user?.name ?? '')}</div></div>
+<h1>Cartões de combustível × viaturas</h1>
+<p class="sub">Período dos extratos: <b>${esc(period)}</b>${d.office ? ` · Controlo do escritório: folha «${esc(d.office.sheet)}» importada em ${esc(day(d.office.at))}` : ' · Ainda sem controlo do escritório importado'}</p>
+<div class="kpis">
+<div class="kpi bad"><b>${l1.length}</b>viatura(s) não coincidem com o cartão indicado pelo escritório</div>
+<div class="kpi warn"><b>${l2.length}</b>cartão(ões) com abastecimentos sem nenhuma viatura</div>
+<div class="kpi"><b>${n0(l2.reduce((s, x) => s + x.l, 0))} L</b>${e0(l2.reduce((s, x) => s + x.eur, 0))} abastecidos com cartões sem viatura</div>
+</div>
+<h2>1. Esta viatura não coincide com este cartão de abastecimento</h2>
+<p class="note">O controlo de frota do escritório indica o cartão nesta viatura, mas a app (associação, matrícula do cartão ou abastecimentos detetados pela Cartrack) indica outra.</p>
+${l1.length ? `<table><thead><tr><th>Viatura (escritório)</th><th>Cartão de combustível</th><th>O que a app indica</th><th class="n">Abast.</th><th class="n">Litros</th></tr></thead><tbody>
+${l1.map((x) => `<tr><td><div class="pl">${esc(x.office.plate)}</div><div class="m">${esc([x.office.brand, x.office.model].filter(Boolean).join(' '))}</div></td>
+<td><div class="msg">${esc(cardName(x.label))} <span class="x">✕ não coincide</span></div></td><td>${appTxt(x.app)}</td><td class="n">${x.n}</td><td class="n">${n0(x.litres)}</td></tr>`).join('')}
+</tbody></table>` : '<div class="empty">Nenhuma diferença: todas as viaturas coincidem com o cartão indicado pelo escritório.</div>'}
+<h2 class="warn">2. Este cartão de abastecimento não coincide com nenhuma viatura</h2>
+<p class="note">Cartões com abastecimentos no período que não estão no controlo do escritório nem associados a uma viatura na app. Falta indicar em que viatura estão.</p>
+${l2.length ? `<table><thead><tr><th>Cartão de combustível</th><th>Tipo</th><th>Abastecimentos</th><th class="n">Litros</th><th class="n">Valor</th><th>Pista (Cartrack)</th></tr></thead><tbody>
+${l2.map((x) => `<tr><td><div class="pl">${esc(cardName(x.label))}</div></td><td>${esc(kindTxt[x.kind] ?? x.kind)}</td><td>${x.n} · ${esc(day(x.first))}${x.first.slice(0, 10) !== x.last.slice(0, 10) ? ` a ${esc(day(x.last))}` : ''}</td>
+<td class="n">${n0(x.l)}</td><td class="n">${e0(x.eur)}</td><td>${sug.get(x.label) ? `provável ${esc(sug.get(x.label).plate)} <span class="m">(${sug.get(x.label).hits} de ${sug.get(x.label).of})</span>` : '<span class="m">sem pista</span>'}</td></tr>`).join('')}
+</tbody></table>` : '<div class="empty">Todos os cartões com abastecimentos têm viatura.</div>'}
+<div class="foot"><span>Fonsat · Documento interno e confidencial</span><span>Gerado pela app de alojamentos e frota</span></div>
+</div>
+<script>document.querySelector('img').complete ? setTimeout(() => print(), 300) : document.querySelector('img').addEventListener('load', () => setTimeout(() => print(), 300));<\/script>
+</body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) { window.alert('O navegador bloqueou a janela do relatório. Permita janelas deste site e tente de novo.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+
 /** Controlo de frota do escritório (Excel «CONTROLE FROTA TARJETA»): compara com a app e associa o que coincide. Só master. */
 const OFFICE_SEC = { particulares: 'Particulares (funcionários)', propria: 'Frota própria', alugada: 'Frota alugada', administracao: 'Administração', outra: '—' };
 function officeImportDialog(linkTypes, done) {
@@ -1965,7 +2049,7 @@ function fuelBody(d, reload, openRoute) {
       h('span', { title: `${T.ok} de ${T.checkable} verificáveis` }, h('b', pct == null ? '—' : `${pct}%`), ' conferem com a Cartrack'),
       h('a', { href: '#', class: T.alerts ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'alertas'; remember(); render(); } }, h('b', String(T.alerts)), ' alertas'),
       h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões de combustível por associar'),
-      h('span', { class: 'fvgrow' }), isMaster() ? h('button', { class: 'btn', type: 'button', title: 'Excel do escritório: viatura e cartão de combustível (só master)', onclick: () => officeImportDialog(d.linkTypes, () => { fuCache = null; render(); }) }, icon('upload'), ' Importar controlo de frota') : null, fuelPane.importBtn ?? null),
+      h('span', { class: 'fvgrow' }), h('button', { class: 'btn', type: 'button', title: 'Lista em PDF: viaturas que não coincidem com o cartão do escritório e cartões sem viatura', onclick: () => fuelPdfReport(d, R, cardName) }, icon('download'), ' Exportar PDF'), isMaster() ? h('button', { class: 'btn', type: 'button', title: 'Excel do escritório: viatura e cartão de combustível (só master)', onclick: () => officeImportDialog(d.linkTypes, () => { fuCache = null; render(); }) }, icon('upload'), ' Importar controlo de frota') : null, fuelPane.importBtn ?? null),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
 }
