@@ -105,7 +105,8 @@ export async function officePlan(db, buf) {
   }
   const missing = rep.cards.filter((c) => c.kind !== 'matricula' && c.kind !== 'administrativo' && c.n && !seen.has(c.label))
     .map((c) => ({ label: c.label, n: c.n, litres: c.litres, app: sug.get(c.label) ? { plate: sug.get(c.label).plate, hits: sug.get(c.label).hits, of: sug.get(c.label).of } : null }));
-  return { sheet, items, admin, missing, sections: OFFICE_SECTIONS };
+  // sem Cartrack as sugestões e a lista da frota ficam incompletas: o ecrã avisa e não pré-marca o que só a folha indica
+  return { sheet, items, admin, missing, sections: OFFICE_SECTIONS, cartrack: rep.fleetError ?? null };
 }
 
 /** Grava a informação do escritório e associa os cartões escolhidos (só os que o plano marca «associar»). */

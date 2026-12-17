@@ -1974,19 +1974,23 @@ function officeImportDialog(linkTypes, done) {
     catch (e) { out.replaceChildren(alert('bad', e.message)); return; }
     const toLink = p.items.filter((x) => x.action === 'associar'), clash = p.items.filter((x) => x.action === 'nao_coincide');
     const same = p.items.filter((x) => !['associar', 'nao_coincide'].includes(x.action));
-    const boxes = new Map(toLink.map((x) => [x.label, h('input', { type: 'checkbox', checked: true, 'aria-label': `Associar ${x.label}` })]));
+    // sem Cartrack: o que «só a folha indica» pode afinal não coincidir → fica desmarcado
+    const unsure = (x) => !!p.cartrack && !x.app && x.section !== 'particulares';
+    const boxes = new Map(toLink.map((x) => [x.label, h('input', { type: 'checkbox', checked: !unsure(x), 'aria-label': `Associar ${x.label}` })]));
     const count = h('b'), upd = () => { count.textContent = String([...boxes.values()].filter((b) => b.checked).length); };
     for (const b of boxes.values()) b.addEventListener('change', upd); upd();
     const go = h('button', { class: 'btn pri', type: 'button', onclick: async () => {
       go.disabled = true;
       try {
         const r = await api('POST', '/api/frota/combustivel/escritorio/aplicar', { file: b64, labels: [...boxes].filter(([, b]) => b.checked).map(([l]) => l) });
-        flash = { kind: 'ok', text: `Controlo de frota importado (folha «${r.sheet}»): ${r.linked} cartões associados${r.failed.length ? `, ${r.failed.length} com erro` : ''}. Os que não coincidem ficam em Combustível › Alertas.` };
+        flash = { kind: p.cartrack ? 'warn' : 'ok', text: `Controlo de frota importado (folha «${r.sheet}»): ${r.linked} cartões associados${r.failed.length ? `, ${r.failed.length} com erro` : ''}. Os que não coincidem ficam em Combustível › Alertas.${p.cartrack ? ' A Cartrack não respondeu: volte a importar o ficheiro mais tarde para completar a comparação.' : ''}`, at: Date.now() };
         d.close(); done();
       } catch (e) { go.disabled = false; out.prepend(alert('bad', e.message)); }
     } }, 'Associar ', count, ' e guardar a informação do escritório');
     const sec = (title, note, body, open = true) => h('details', { class: 'panel fold', open }, h('summary', title), note ? h('p', { class: 'muted small' }, note) : null, body);
+    const nUnsure = toLink.filter(unsure).length;
     out.replaceChildren(
+      p.cartrack ? alert('warn', h('span', h('b', 'A Cartrack não respondeu agora. '), `(${p.cartrack}) Pode importar na mesma: a informação do escritório fica guardada, mas sem a Cartrack a app não tem todas as sugestões nem a lista completa da frota — alguns cartões podem aparecer como «só a folha indica» quando na verdade não coincidem, e viaturas da frota podem aparecer como alugadas.${nUnsure ? ` Por isso ${nUnsure} ${nUnsure === 1 ? 'cartão ficou desmarcado' : 'cartões ficaram desmarcados'}.` : ''} Para ter a comparação completa, volte a importar o mesmo ficheiro mais tarde.`)) : null,
       h('p', { class: 'small muted' }, `Folha usada: «${p.sheet}» (a mais recente do ficheiro).`),
       toLink.length ? sec(`Coincidem — vão ser associados (${toLink.length})`, 'A folha do escritório coincide com a sugestão da app, ou é a única informação (a app ainda não tinha sugestão). Veículos particulares ficam como «carro de funcionário» (sem rastreio). A associação vale desde o primeiro abastecimento do cartão. Desmarque o que não quiser associar.',
         table(['', 'Cartão', 'Viatura (escritório)', 'Como fica', 'Porquê'], toLink.map((x) => h('tr', h('td', boxes.get(x.label)), h('td', h('b', card(x.label)), h('div', { class: 'muted small' }, `${x.n} abast.`)), veh(x),

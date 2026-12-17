@@ -204,8 +204,8 @@ export async function fuelReport(db, q) {
   const fromI = from.toISOString(), toI = to.toISOString();
   const fc = (await alertConfig(db)).combustivel.params;
   const MATCH_H = fc.matchH, OVER_PCT = fc.overPct, SENSOR_PCT = fc.sensorPct;
-  let fleet = [];
-  try { fleet = (await fleetStatus()).vehicles; } catch { /* sem Cartrack: concilia o que puder */ }
+  let fleet = [], fleetError = null;
+  try { fleet = (await fleetStatus()).vehicles; } catch (e) { fleetError = e.message || 'Sem ligação à Cartrack.'; /* sem Cartrack: concilia o que puder */ }
   const fleetBy = new Map(fleet.map((v) => [plateKey(v.plate), v]));
   const fillState = fleet.length ? await ensureFillsFor(db, new Date(+from - DAY), new Date(Math.min(Date.now(), +to + DAY))) : { pending: 0 };
   const tx = await db.all('SELECT * FROM fuel_tx WHERE at >= ? AND at < ? ORDER BY at', [fromI, toI]);
@@ -314,5 +314,6 @@ export async function fuelReport(db, q) {
     rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
     ...(await officeMismatches(db, cardRows, suggestions, fleet.map((v) => v.plate)).then(({ mismatches, office, byLabel }) => ({ officeMismatch: mismatches, office, officeByLabel: byLabel }))),
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
+    fleetError,
   };
 }
