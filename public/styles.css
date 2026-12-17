@@ -467,3 +467,11 @@ dialog.dlg.wide{width:min(1100px,96vw);max-width:96vw}
 .futbl td.n{white-space:nowrap}
 tr.fvmore>td{background:#fafbfc;padding:6px 8px 12px}
 .caret{display:inline-block;width:1em;color:var(--mut)}
+.menu-months{border-top:1px solid var(--line);margin-top:4px;padding-top:4px;max-height:260px;overflow-y:auto}
+.menu-months button{font-weight:500}
+.fvrisk{border:1px solid #f0d48a;background:#fff8e6;color:#5c4400;border-radius:12px;padding:10px 14px;margin:0 0 14px}
+.fvrisk-hd{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.fvrisk ul{margin:6px 0 0;padding-left:20px}.fvrisk li{margin:2px 0;font-size:14px}
+.fvrisk.off{padding:6px 14px}
+[data-theme=dark] .fvrisk{background:#2e2610;border-color:#6b5414;color:#f3dfa6}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .fvrisk{background:#2e2610;border-color:#6b5414;color:#f3dfa6}}

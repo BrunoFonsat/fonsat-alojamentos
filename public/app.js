@@ -1261,7 +1261,11 @@ function viewMap() {
 // Separadores: Viaturas (consumo L/100 km), Motoristas (condução e km), Viagens sem motorista (o motorista não passou o identificador) e Paradas (+48 h).
 // O servidor guarda tudo por dia: dias anteriores nunca se pedem de novo à Cartrack; o dia de hoje no máximo a cada 15 min.
 const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
-const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
+// período: Hoje, Este mês (do dia 1 até agora), um mês fechado (dia 1 ao último dia) ou um período livre
+const FV_PERIODS = [['1', 'Hoje'], ['m', 'Este mês'], ['p', 'Período']];
+const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+/** Mês i meses atrás → { from: 'AAAA-MM-01', to: último dia, label: 'novembro 2026' }. */
+const fvMonth = (back) => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - back, 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0); return { from: isoDay(d), to: isoDay(last), label: `${MONTHS_PT[d.getMonth()]} ${d.getFullYear()}` }; };
 /** Há um campo de formulário com o foco dentro de el (não atualizar por baixo de quem está a escrever). */
 /** O utilizador está a mexer nesta zona (campo com foco ou editor «Editar/Alterar» aberto): as atualizações automáticas esperam. */
 const editing = (el) => { const f = document.activeElement; return (!!f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName)) || !!el.querySelector('tr.fvmore:not([hidden])'); };
@@ -1272,8 +1276,8 @@ const dayStart = (s) => new Date(`${s}T00:00:00`);
 function fvRange() {
   const now = new Date(), today = dayStart(isoDay(now));
   if (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo && mem.fvFrom <= mem.fvTo) return { from: dayStart(mem.fvFrom), to: new Date(+dayStart(mem.fvTo) + 864e5) };
-  const n = Number(mem.fvDays) || 7;
-  return { from: new Date(+today - (n - 1) * 864e5), to: now };
+  if (mem.fvDays === '1') return { from: today, to: now };
+  return { from: new Date(now.getFullYear(), now.getMonth(), 1), to: now }; // «Este mês» (e o antigo «7/30 dias»)
 }
 const hoursLabel = (hrs) => (hrs == null ? 'mais de 30 dias' : hrs >= 48 ? `${Math.floor(hrs / 24)} dias` : `${hrs} h`);
 const hhmm = (t) => new Date(t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
@@ -1292,8 +1296,15 @@ const fvSec = (route) => { const s = route.split('/')[1] || 'painel'; return FV_
 const fvGo = (sec) => { location.hash = `#/rastreioviaturas/${sec}`; };
 /** Abre a rota de uma viatura (secção Rotas) — de qualquer secção. */
 const fvOpenRoute = (plate, day) => { mem.fvRoute = { plate: typeof plate === 'string' ? plate : plate.plate, day: day ?? null }; remember(); fvGo('rotas'); };
-const FV_PERIOD_LBL = { 1: 'Hoje', 7: 'Últimos 7 dias', 30: 'Últimos 30 dias', p: 'Período' };
-const fvPeriodText = () => (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo ? `${dateLabel(mem.fvFrom)} – ${dateLabel(mem.fvTo)}` : FV_PERIOD_LBL[mem.fvDays] ?? 'Últimos 7 dias');
+const fvPeriodText = () => {
+  if (mem.fvDays === '1') return 'Hoje';
+  if (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo) {
+    const f = dayStart(mem.fvFrom), last = new Date(f.getFullYear(), f.getMonth() + 1, 0);
+    if (mem.fvFrom.endsWith('-01') && mem.fvTo === isoDay(last)) return `${MONTHS_PT[f.getMonth()]} ${f.getFullYear()}`; // mês fechado
+    return `${dateLabel(mem.fvFrom)} – ${dateLabel(mem.fvTo)}`;
+  }
+  return `Este mês (${MONTHS_PT[new Date().getMonth()]})`;
+};
 
 /** Lateral da frota (substitui a dos alojamentos enquanto se está no rastreio). */
 function fleetSide(el, route, foot) {
@@ -1340,8 +1351,30 @@ function fvBadges() {
   }
 }
 
+// «Porque importa»: o risco por trás de cada página de alertas (faixa no topo, pode ser recolhida e fica memorizado)
+const FV_RISK = {
+  alertas: ['Alertas da frota', ['Cruzam a Cartrack, os extratos de combustível e o controlo do escritório: uma diferença entre eles é o primeiro sinal de uso indevido ou de informação errada.', 'Alerta não tratado = prejuízo que continua (combustível, multas, aluguer de viaturas paradas).', 'Tratar semanalmente evita que o problema só se descubra no fecho do mês.']],
+  viaturas: ['Consumo fora do normal', ['Consumo (L/100 km) muito acima do habitual pode indicar combustível desviado: abastecido no cartão mas não gasto nesta viatura.', 'Condução agressiva ou excesso de carga: mais gasto, mais desgaste e mais risco de acidente.', 'Avaria (injeção, pneus, filtros) que fica mais cara se não for vista a tempo.']],
+  motoristas: ['Velocidade acima do limite', ['Multas e perda de pontos na carta do condutor; coimas que chegam à empresa como proprietária da viatura.', 'Risco de acidente grave, com pessoas feridas e viatura parada.', 'Mais consumo, mais desgaste de travões e pneus.', 'Imagem da empresa: as viaturas circulam identificadas.']],
+  semcartao: ['Viagens sem motorista identificado', ['Multas, portagens e coimas sem saber a quem imputar.', 'Acidente sem condutor identificado: problemas com o seguro e com a responsabilidade.', 'Uso fora do horário ou passeios sem autorização (fins de semana, noites, desvios).', 'Viatura conduzida por quem não está autorizado ou não tem carta válida.']],
+  combustivel: ['Combustível', ['Cartão usado para abastecer outra viatura (particular ou de terceiros).', 'Litros pagos acima do que entrou no depósito ou do que o depósito leva.', 'Cartão usado em mais de uma viatura sem aviso, ou cartão perdido que continua a ser usado sem ninguém saber.', 'Informação do escritório que não corresponde à realidade (viatura errada no controlo de frota).']],
+  quilometragem: ['Quilómetros acima do normal', ['Uso particular da viatura (fins de semana, férias, serviços não autorizados).', 'Excesso de quilómetros nos contratos de aluguer, com custo extra no fim do contrato.', 'Mais desgaste e manutenção antecipada.']],
+  paradas: ['Viaturas paradas ou sem sinal', ['Viatura parada a pagar aluguer e seguro sem trabalhar.', 'Centralina desligada ou removida: pode esconder uso fora de controlo.', 'Possível furto, acidente ou avaria que não foi comunicada.']],
+};
+function fvRisk(sec) {
+  const r = FV_RISK[sec]; if (!r) return null;
+  const hid = mem.fvRiskOff ?? (mem.fvRiskOff = {});
+  const box = h('div', { class: `fvrisk${hid[sec] ? ' off' : ''}`, role: 'note' });
+  const draw = () => {
+    const off = !!hid[sec]; box.className = `fvrisk${off ? ' off' : ''}`;
+    const btn = h('button', { type: 'button', class: 'btn sm', 'aria-expanded': String(!off), onclick: () => { hid[sec] = !off; remember(); draw(); } }, off ? 'Mostrar' : 'Recolher');
+    box.replaceChildren(h('div', { class: 'fvrisk-hd' }, h('b', '⚠ Porque importa', off ? '' : ` · ${r[0]}`), btn), off ? null : h('ul', r[1].map((x) => h('li', x))));
+  };
+  draw();
+  return box;
+}
 function viewFleetPage(sec) {
-  mem.fvDays ??= '7'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
+  if (!['1', 'm', 'p'].includes(mem.fvDays)) mem.fvDays = 'm'; mem.fvSort ??= 'l100'; mem.fvDrvSort ??= 'overPct'; mem.fvMinKm ??= '0'; mem.fvQ ??= '';
   if (mem.fvDays === 'p') { mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvTo ??= isoDay(new Date()); }
   const { from, to } = fvRange();
   const key = `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
@@ -1357,9 +1390,13 @@ function viewFleetPage(sec) {
     h('summary', { class: 'btn sm', 'aria-haspopup': 'menu' }, icon('calendar'), ' ', fvPeriodText(), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
     h('div', { class: 'menu-pop left', role: 'menu' },
       ...FV_PERIODS.filter(([k]) => k !== 'p').map(([k, l]) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(mem.fvDays === k), onclick: () => setDays(k) }, h('span', h('b', l)), mem.fvDays === k ? '✓' : '')),
+      h('div', { class: 'menu-months' }, ...Array.from({ length: 12 }, (_, i) => fvMonth(i + 1)).map((m) => {
+        const on = mem.fvDays === 'p' && mem.fvFrom === m.from && mem.fvTo === m.to;
+        return h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(on), onclick: () => { mem.fvDays = 'p'; mem.fvFrom = m.from; mem.fvTo = m.to; remember(); render(); } }, h('span', m.label), on ? '✓' : '');
+      })),
       h('div', { class: 'menu-dates' }, h('b', { class: 'small' }, 'Período'),
-        h('input', { type: 'date', value: mem.fvFrom ?? isoDay(new Date(Date.now() - 6 * 864e5)), max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; mem.fvTo ??= isoDay(new Date()); mem.fvDays = 'p'; remember(); render(); } }),
-        h('input', { type: 'date', value: mem.fvTo ?? isoDay(new Date()), max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvDays = 'p'; remember(); render(); } }))));
+        h('input', { type: 'date', value: isoDay(from), max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; mem.fvTo = isoDay(new Date(+to - 1)); mem.fvDays = 'p'; remember(); render(); } }),
+        h('input', { type: 'date', value: isoDay(new Date(+to - 1)), max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; mem.fvFrom = isoDay(from); mem.fvDays = 'p'; remember(); render(); } }))));
   periodMenu.addEventListener('click', (e) => { if (e.target.closest('.menu-pop button')) periodMenu.open = false; });
 
   // «⋯ Mais»: ações menos frequentes
@@ -1377,7 +1414,7 @@ function viewFleetPage(sec) {
     h('summary', { class: 'btn sm ghost', 'aria-haspopup': 'menu', 'aria-label': 'Mais ações' }, icon('dots'), ' Mais', h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
     h('div', { class: 'menu-pop', role: 'menu' },
       h('button', { type: 'button', onclick: refresh }, icon('refresh'), h('span', h('b', 'Atualizar agora'), h('small', 'Vai já à Cartrack buscar os dados de hoje (sem esperar 15 min)'))),
-      h('button', { type: 'button', onclick: () => file.click() }, icon('upload'), h('span', h('b', 'Importar extrato Cepsa/Moeve'), h('small', 'Ficheiro .xlsx do portal; importar de novo não duplica'))),
+      h('button', { type: 'button', onclick: () => file.click() }, icon('upload'), h('span', h('b', 'Importar combustível (extrato Cepsa/Moeve)'), h('small', 'Ficheiro .xlsx do portal; importar de novo não duplica'))),
       h('a', { href: '#/rastreioviaturas/configuracoes' }, icon('gear'), h('span', h('b', 'Configurações da frota'), h('small', 'Alertas de quilometragem e combustível de cada viatura'))),
       h('a', { href: '#/mapa' }, icon('map'), h('span', h('b', 'Mapa em tempo real'), h('small', 'Onde está cada viatura agora (nos Alojamentos)')))));
   more.addEventListener('click', (e) => { if (e.target.closest('.menu-pop a, .menu-pop button')) more.open = false; });
@@ -1445,6 +1482,7 @@ function fleetBody(d, from, to, sec) {
   const sortBy = (rows, k, txt) => rows.sort((a, b) => (k === txt ? String(a[k] ?? '').localeCompare(String(b[k] ?? '')) : ((b[k] ?? -1) - (a[k] ?? -1)) || b.km - a.km));
   const overTd = (x) => h('td', { class: 'n', title: x.overMin ? `${x.overMin} min acima do limite da estrada` : '' }, x.overPct == null ? '—' : `${fmt1(x.overPct)}%`);
 
+  { const rb = fvRisk(tab); if (rb) pane.append(rb); }
   if (tab === 'viaturas') {
     const rows = sortBy(V.filter((v) => v.km >= minKm && (!q || plain(`${v.plate} ${v.model} ${v.colour}`).includes(q))), mem.fvSort, 'plate');
     add(filters('Filtrar por matrícula, modelo ou cor'),
@@ -1723,7 +1761,6 @@ const FU_KIND = { matricula: 'Com matrícula', generico: 'Genérico', administra
 const FU_FUEL = { gasoleo: 'gasóleo', gasolina: 'gasolina', eletrico: 'elétrico' };
 const FU_TYPE = { gasoleo: 'Gasóleo', gasolina: 'Gasolina', eletrico: 'Elétrico' };
 let fuCache = null; // { key, data }
-const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 /** Relatório de combustível do período; se o período não tiver transações do extrato, mostra o mês do último extrato importado (fallback = «outubro de 2026»). */
 async function fuelFetch(from, to) {
   const q = (a, b) => api('GET', `/api/frota/combustivel?from=${encodeURIComponent(a)}&to=${encodeURIComponent(b)}`);
@@ -1902,7 +1939,7 @@ function fuelPane(pane, from, to, openRoute) {
       msg.replaceChildren(alert('ok', `Extrato importado: ${r.added} transações novas${r.repeated ? `, ${r.repeated} já existiam (ignoradas)` : ''}${r.badRows ? `, ${r.badRows} linhas sem data/matrícula/litros` : ''}. De ${fleetWhen(new Date(r.from))} a ${fleetWhen(new Date(r.to))}.`));
       file.value = ''; fuCache = null; load();
     } catch (e) { msg.replaceChildren(alert('bad', e.message)); } finally { go.disabled = false; }
-  } }, icon('upload'), ' Importar extrato');
+  } }, icon('upload'), ' Importar combustível');
   go.title = 'Ficheiro .xlsx exportado do portal Cepsa/Moeve. Importar de novo o mesmo extrato não duplica.';
   pane.append(file, msg, box);
   fuelPane.importBtn = go;
