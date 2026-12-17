@@ -77,6 +77,11 @@ export async function logFleet(db, u, path, b, r, before) {
     const person = b?.worker_id ? (await db.get('SELECT name FROM workers WHERE id=?', [Number(b.worker_id)]))?.name : null;
     return add(db, { user, kind: 'cartao', card: label, plate, summary: `Cartão ${card(label, before?.alias)} associado a ${linkTxt({ type: b.type, plate, person })} desde ${dmy(b.since)}` });
   }
+  if (path === '/api/frota/combustivel/escritorio/aplicar') {
+    await add(db, { user, kind: 'cartao', summary: `Controlo de frota do escritório importado (folha «${r.sheet}»): ${r.office} cartões registados, ${r.linked} associados${r.failed.length ? `, ${r.failed.length} com erro` : ''}` });
+    for (const x of r.done) await add(db, { user, kind: 'cartao', card: x.label, plate: x.plate, summary: `Cartão ${card(x.label)} associado a ${linkTxt({ type: x.type, plate: x.plate })} desde ${dmy(x.since)} (controlo do escritório)` });
+    return;
+  }
   if (path === '/api/frota/combustivel/cartao/apagar') {
     if (!before) return;
     return add(db, { user, kind: 'cartao', card: before.label, plate: before.plate, summary: `Associação apagada: cartão ${card(before.label, before.alias)} → ${linkTxt(before)} desde ${dmy(before.since)}` });

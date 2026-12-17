@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS fleet_km_handled(id INTEGER PRIMARY KEY, plate TEXT N
 -- histórico da frota (só o master consulta); rebuilt=1: reconstruído a partir do último estado guardado
 CREATE TABLE IF NOT EXISTS fleet_log(id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, plate TEXT NOT NULL DEFAULT '', card TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL, details TEXT, rebuilt INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS fleet_log_at ON fleet_log(at);
+-- controlo de frota do escritório (folha «CONTROLE FROTA TARJETA»): cartão → viatura segundo o escritório (substituída a cada importação)
+CREATE TABLE IF NOT EXISTS fleet_office_cards(label TEXT PRIMARY KEY, plate TEXT NOT NULL, section TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', sheet TEXT NOT NULL DEFAULT '', by_user TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fleet_points(plate TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(plate, day));
 `;
 

@@ -4,6 +4,7 @@
 // associação com histórico por data) e «administrativos» (515798002A, 002B…: secção própria; podem ter carro fixo).
 // RGPD/segurança: do cartão guarda-se só o rótulo e os 4 últimos dígitos; a coluna «Descrição» não se guarda.
 import ExcelJS from 'exceljs';
+import { officeMismatches } from './escritorio.js';
 import { createHash } from 'node:crypto';
 import { fleetStatus } from './cartrack.js';
 import { ensureFillsFor, plateKey } from './frota.js';
@@ -148,7 +149,7 @@ export async function unlinkCard(db, body) {
 async function fuelHabits(db, linkAt, kindOf) {
   const habit = new Map();
   const allTx = await db.all('SELECT label, at, product, litres FROM fuel_tx');
-  const vehicleOf = (x) => { const k = kindOf.get(x.label) ?? cardKind(x.label); if (k === 'matricula') return plateKey(x.label); const l = linkAt(x.label, x.at); return l && l.plate ? plateKey(l.plate) : null; };
+  const vehicleOf = (x) => { const k = kindOf.get(x.label) ?? cardKind(x.label); const l = linkAt(x.label, x.at); if (l) return l.plate ? plateKey(l.plate) : null; return k === 'matricula' ? plateKey(x.label) : null; };
   for (const x of allTx) { const p = vehicleOf(x), f = fuelOf(x.product); if (!p || (f !== 'gasoleo' && f !== 'gasolina')) continue; const h = habit.get(p) ?? { gasoleo: 0, gasolina: 0, n: 0 }; h[f] += x.litres; h.n++; habit.set(p, h); }
   for (const h of habit.values()) { const tot = h.gasoleo + h.gasolina; h.fuel = h.n < 3 ? null : h.gasoleo / tot >= 0.8 ? 'gasoleo' : h.gasolina / tot >= 0.8 ? 'gasolina' : null; }
   return habit;
@@ -237,16 +238,17 @@ export async function fuelReport(db, q) {
     const litres = Math.round(fuelRows.reduce((s, x) => s + x.litres, 0) * 100) / 100;
     const amount = Math.round(g.rows.reduce((s, x) => s + (x.amount ?? 0), 0) * 100) / 100;
     const types = [...new Set(fuelRows.map((x) => fuelOf(x.product)))];
-    const link = kind === 'matricula' ? null : linkAt(g.label, g.at);
-    const plate = kind === 'matricula' ? g.label : link?.plate ? plateKey(link.plate) : null;
+    // associação explícita prevalece (ex.: cartão com matrícula usado na viatura de um funcionário); sem associação, o cartão com matrícula é do próprio carro
+    const link = linkAt(g.label, g.at);
+    const plate = link ? (link.plate ? plateKey(link.plate) : null) : kind === 'matricula' ? g.label : null;
     const v = plate ? fleetBy.get(plate) : null;
     const row = { label: g.label, kind, at: g.at, place: String(g.rows[0].place ?? '').replace(/\s+null$/i, ''), country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
       adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
       km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
-      linkType: kind === 'matricula' ? 'frota' : link?.type ?? null, person: link?.person ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
+      linkType: link?.type ?? (kind === 'matricula' ? 'frota' : null), person: link?.person ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
       model: v?.model ?? '', tank: v?.tank ?? null, fuelType: plate ? habitual(plate) : null, detected: null, detectedAt: null, status: 'ok', reasons: [] };
     if (!litres) { row.status = 'adblue'; out.push(row); continue; }
-    if (!plate) { row.status = kind === 'matricula' ? 'sem_cartrack' : link?.person ? 'so_pessoa' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
+    if (!plate) { row.status = !link && kind === 'matricula' ? 'sem_cartrack' : link?.person ? 'so_pessoa' : (link?.type === 'nenhum' ? 'sem_carro' : 'por_associar'); out.push(row); continue; }
     if (!v) { row.status = 'sem_cartrack'; out.push(row); continue; }
     // abastecimento da centralina mais próximo (±3 h), cada um usado uma vez
     const t = +new Date(g.at), c = (fillsBy.get(plate) ?? []).filter((f) => !f.used && Math.abs(f.t - t) <= MATCH_H * 36e5).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
@@ -310,6 +312,7 @@ export async function fuelReport(db, q) {
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
     lastStatement: await lastStatement(db),
     rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
+    ...(await officeMismatches(db, cardRows, suggestions).then(({ mismatches, office, byLabel }) => ({ officeMismatch: mismatches, office, officeByLabel: byLabel }))),
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
   };
 }

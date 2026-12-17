@@ -9,6 +9,7 @@ import { fleetStatus } from './cartrack.js';
 import { fleetSummary, fleetRoute, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
 import { alertConfig, saveAlertConfig } from './alertas.js';
 import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
+import { officePlan, officeApply } from './escritorio.js';
 import { importCepsa, fuelReport, linkCard, unlinkCard, nameCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
@@ -1262,6 +1263,18 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     }
     // rastreio de viaturas (página própria): master e gestores; os outros perfis não veem a rota
     // catálogo de alertas da frota (Configurações › Alertas): master e gestores
+    // controlo de frota do escritório (Excel): só o master
+    if (p.startsWith('/api/frota/combustivel/escritorio/')) {
+      if (!isMaster(u)) throw new HttpError(404, 'Não encontrado.');
+      try {
+        const b = await readJson(req), buf = Buffer.from(String(b?.file ?? ''), 'base64');
+        if (!buf.length) throw new HttpError(422, 'Escolha o ficheiro (.xlsx).');
+        if (buf.length > 3.5 * 1024 * 1024) throw new HttpError(413, 'Ficheiro demasiado grande (máx. 3,5 MB).');
+        if (m === 'POST' && p === '/api/frota/combustivel/escritorio/analisar') return send(res, 200, await officePlan(db, buf));
+        if (m === 'POST' && p === '/api/frota/combustivel/escritorio/aplicar') return send(res, 200, await fleetDo(u, p, b, (x) => officeApply(db, u, buf, x.labels)));
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
+      throw new HttpError(404, 'Não encontrado.');
+    }
     if (m === 'GET' && p === '/api/frota/historico') {
       if (!isMaster(u)) throw new HttpError(404, 'Não encontrado.');
       return send(res, 200, await fleetLogList(db, Object.fromEntries(u0.searchParams)));

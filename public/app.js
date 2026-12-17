@@ -1314,8 +1314,8 @@ function fvAlertCounts(d, k, f) {
   const V = d.vehicles, out = [];
   const add = (key, sec, label, list, sub) => { if (on(key)) out.push({ key, sec, label, n: list == null ? null : Array.isArray(list) ? list.length : list, list: Array.isArray(list) ? list : null, sub }); };
   const fx = f && f.totals.tx ? f : null; // período sem transações do extrato: não há nada para conferir
-  add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) : null,
-    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.totals.toLink} cartões de combustível por associar` : 'sem extrato importado');
+  add('combustivel', 'combustivel', 'Combustível', fx ? fx.rows.filter((r) => r.status === 'alerta').length + (fx.sensors?.length ?? 0) + (fx.officeMismatch?.length ?? 0) : null,
+    fx ? `${fx.fallback ? `${fx.fallback.label} (último extrato) · ` : ''}${fx.sensors?.length ?? 0} centralina(s) suspeita(s) · ${fx.officeMismatch?.length ? `${fx.officeMismatch.length} não coincide(m) com o escritório · ` : ''}${fx.totals.toLink} cartões de combustível por associar` : 'sem extrato importado');
   add('quilometragem', 'quilometragem', 'Quilometragem', k && !k.tripsPending ? k.alerts : null, k?.rules?.some((r) => r.active) ? 'viaturas acima do limite' : 'sem regras ativas');
   add('parada', 'paradas', `Paradas há +${d.stopH} h`, V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH), 'viaturas sem andar');
   add('sem_sinal', 'paradas', `Sem sinal há +${d.silentLimitH ?? d.stopH} h`, V.filter((v) => v.silentH != null && v.silentH > (d.silentLimitH ?? d.stopH)), 'centralina sem comunicar');
@@ -1702,6 +1702,58 @@ async function fuelFetch(from, to) {
 }
 const fileToB64 = (f) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => ko(new Error('Não foi possível ler o ficheiro.')); r.readAsDataURL(f); });
 
+/** Controlo de frota do escritório (Excel «CONTROLE FROTA TARJETA»): compara com a app e associa o que coincide. Só master. */
+const OFFICE_SEC = { particulares: 'Particulares (funcionários)', propria: 'Frota própria', alugada: 'Frota alugada', administracao: 'Administração', outra: '—' };
+function officeImportDialog(linkTypes, done) {
+  const file = h('input', { type: 'file', accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'aria-label': 'Ficheiro do controlo de frota' });
+  const out = h('div', { 'aria-live': 'polite' });
+  const card = (l) => String(l ?? '').replace(/^(\d{6,})-(\d{4})$/, '$1 · …$2');
+  const veh = (x) => h('td', h('b', x.plate || '—'), x.brand || x.model ? h('div', { class: 'muted small' }, [x.brand, x.model].filter(Boolean).join(' ')) : null);
+  const appTxt = (a) => (!a ? '—' : a.source === 'varias' ? 'várias viaturas no escritório' : a.source === 'associado' ? `${a.plate} (associado)` : a.source === 'cartao' ? `${a.plate} (matrícula do cartão)` : `${a.plate} (sugestão · ${a.hits} de ${a.of})`);
+  let b64 = null;
+  const analyse = async () => {
+    const f = file.files[0]; if (!f) return;
+    out.replaceChildren(h('p', { class: 'muted' }, 'A comparar com os extratos e a Cartrack…'));
+    let p;
+    try { b64 = await fileToB64(f); p = await api('POST', '/api/frota/combustivel/escritorio/analisar', { file: b64 }); }
+    catch (e) { out.replaceChildren(alert('bad', e.message)); return; }
+    const toLink = p.items.filter((x) => x.action === 'associar'), clash = p.items.filter((x) => x.action === 'nao_coincide');
+    const same = p.items.filter((x) => !['associar', 'nao_coincide'].includes(x.action));
+    const boxes = new Map(toLink.map((x) => [x.label, h('input', { type: 'checkbox', checked: true, 'aria-label': `Associar ${x.label}` })]));
+    const count = h('b'), upd = () => { count.textContent = String([...boxes.values()].filter((b) => b.checked).length); };
+    for (const b of boxes.values()) b.addEventListener('change', upd); upd();
+    const go = h('button', { class: 'btn pri', type: 'button', onclick: async () => {
+      go.disabled = true;
+      try {
+        const r = await api('POST', '/api/frota/combustivel/escritorio/aplicar', { file: b64, labels: [...boxes].filter(([, b]) => b.checked).map(([l]) => l) });
+        flash = { kind: 'ok', text: `Controlo de frota importado (folha «${r.sheet}»): ${r.linked} cartões associados${r.failed.length ? `, ${r.failed.length} com erro` : ''}. Os que não coincidem ficam em Combustível › Alertas.` };
+        d.close(); done();
+      } catch (e) { go.disabled = false; out.prepend(alert('bad', e.message)); }
+    } }, 'Associar ', count, ' e guardar a informação do escritório');
+    const sec = (title, note, body, open = true) => h('details', { class: 'panel fold', open }, h('summary', title), note ? h('p', { class: 'muted small' }, note) : null, body);
+    out.replaceChildren(
+      h('p', { class: 'small muted' }, `Folha usada: «${p.sheet}» (a mais recente do ficheiro).`),
+      toLink.length ? sec(`Coincidem — vão ser associados (${toLink.length})`, 'A folha do escritório coincide com a sugestão da app, ou é a única informação (a app ainda não tinha sugestão). Veículos particulares ficam como «carro de funcionário» (sem rastreio). A associação vale desde o primeiro abastecimento do cartão. Desmarque o que não quiser associar.',
+        table(['', 'Cartão', 'Viatura (escritório)', 'Como fica', 'Porquê'], toLink.map((x) => h('tr', h('td', boxes.get(x.label)), h('td', h('b', card(x.label)), h('div', { class: 'muted small' }, `${x.n} abast.`)), veh(x),
+          h('td', { class: 'small' }, linkTypes[x.type] ?? x.type, h('div', { class: 'muted' }, `${OFFICE_SEC[x.section] ?? x.section} · desde ${dateLabel(x.since)}`)), h('td', { class: 'small', style: 'white-space:normal' }, x.why, x.app ? h('div', { class: 'muted' }, appTxt(x.app)) : null))))) : null,
+      clash.length ? sec(`Não coincidem com a informação do escritório (${clash.length})`, 'Não são associados. Ficam como alerta em Combustível › Alertas até serem resolvidos (associar como o escritório ou corrigir a folha).',
+        table(['Cartão', 'Escritório diz', 'Secção', 'A app diz', { t: 'Abastec.', n: true }], clash.map((x) => h('tr', h('td', h('b', card(x.label))), veh(x), td(OFFICE_SEC[x.section] ?? x.section), td(appTxt(x.app)), td(String(x.n), true))))) : null,
+      p.admin.length ? sec(`Cartões administrativos (${p.admin.length}) — para resolver à mão`, 'Não são associados automaticamente. Use esta lista em Combustível › Administrativos (letra e associação de cada cartão).',
+        table(['Cartão (escritório)', 'Final do n.º', 'Viatura (escritório)', 'Associação atual na app', { t: 'Abastec.', n: true }], p.admin.map((x) => h('tr', h('td', h('b', x.sheetCard)), td(x.last4 ? `…${x.last4}` : '—'), veh(x),
+          td(x.current ? `${linkTypes[x.current.type] ?? x.current.type}${x.current.plate ? ` ${x.current.plate}` : ''}${x.current.person ? ` + ${x.current.person}` : ''}` : '—'), td(String(x.n), true))))) : null,
+      p.missing.length ? sec(`Nos extratos mas não estão na folha (${p.missing.length})`, 'Cartões com abastecimentos que o escritório não tem registados: falta dizer em que viatura estão.',
+        table(['Cartão', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, 'Sugestão da app'], p.missing.map((x) => h('tr', h('td', h('b', card(x.label))), td(String(x.n), true), td(num(x.litres, 0), true), td(x.app ? `${x.app.plate} (${x.app.hits} de ${x.app.of})` : '—'))))) : null,
+      same.length ? sec(`Sem alteração (${same.length})`, 'Já associados à mesma viatura, cartões com a matrícula da própria viatura, linhas sem cartão ou sem viatura, e cartões sem abastecimentos nos extratos.',
+        table(['Cartão', 'Viatura (escritório)', 'Situação'], same.map((x) => h('tr', h('td', h('b', card(x.label) || x.sheetCard || '—')), veh(x), h('td', { class: 'small' }, x.why)))), false) : null,
+      h('div', { class: 'toolbar' }, go));
+  };
+  file.addEventListener('change', analyse);
+  const d = dialog('Importar controlo de frota do escritório', h('div', { class: 'officeimp' },
+    h('p', { class: 'small muted' }, 'Excel do escritório com a viatura, o modelo e o cartão de combustível (ex.: «CONTROLE FROTA TARJETA - 2026»). Usa a folha «ATUALIZADA» mais recente. Nada é gravado antes de confirmar; o ficheiro não fica guardado.'),
+    file, out));
+  d.classList.add('wide');
+}
+
 function fuelPane(pane, from, to, openRoute) {
   const key = fvKey(from, to);
   const box = h('div', h('p', { class: 'muted' }, 'A carregar o combustível…'));
@@ -1743,7 +1795,7 @@ function fuelBody(d, reload, openRoute) {
   const admin = d.cards.filter((c) => c.kind === 'administrativo');
   const noCt = R.filter((r) => r.status === 'sem_cartrack');
   const sensors = d.sensors ?? [];
-  const tabs = [['alertas', `Alertas (${alerts.length + sensors.length})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões de combustível (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
+  const tabs = [['alertas', `Alertas (${alerts.length + sensors.length + (d.officeMismatch?.length ?? 0)})`], ['associar', `Por associar (${toLink.length})`], ['cartoes', `Cartões de combustível (${d.cards.length})`], ['admin', `Administrativos (${admin.length})`], ['semcartrack', `Sem Cartrack (${noCt.length})`], ['todas', 'Todas']];
   const pane = h('div');
   const add = (...xs) => pane.append(...xs.filter((x) => x != null && x !== false));
   const plateList = h('datalist', { id: 'fu-plates' }, d.fleet.map((v) => h('option', { value: v.plate }, v.model)));
@@ -1805,6 +1857,17 @@ function fuelBody(d, reload, openRoute) {
     h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${cardName(c.label)} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null);
 
   if (mem.fuTab === 'alertas') {
+    const om = d.officeMismatch ?? [];
+    if (om.length) {
+      const firstAt = (l) => R.filter((r) => r.label === l).map((r) => r.at.slice(0, 10)).sort()[0] ?? isoDay(new Date());
+      const typeFor = (o) => (o.section === 'particulares' ? 'funcionario' : d.fleet.some((v) => v.plate.replace(/[^A-Z0-9]/gi, '') === o.plate.replace(/[^A-Z0-9]/gi, '')) ? 'frota' : 'alugado');
+      add(h('div', { class: 'panel' }, h('h3', `Não coincide com a informação do escritório (${om.length})`),
+        h('p', { class: 'muted small' }, `Cartões em que a viatura na app é diferente da que o escritório indica no controlo de frota${d.office ? ` (folha «${d.office.sheet}», importada em ${dateLabel(d.office.at.slice(0, 10))})` : ''}. Confirme qual está certa: associe como o escritório ou corrija a folha e volte a importar.`),
+        table(['Cartão', 'Escritório diz', 'A app diz', { t: 'Abastec.', n: true }, ''], om.map((x) => h('tr', h('td', h('b', cardName(x.label))),
+          h('td', h('b', x.office.plate), h('div', { class: 'muted small' }, [x.office.brand, x.office.model].filter(Boolean).join(' '))),
+          td(x.app.source === 'varias' ? 'o escritório tem o cartão em várias viaturas' : `${x.app.plate} (${x.app.source === 'associado' ? 'associado' : x.app.source === 'cartao' ? 'matrícula do cartão' : 'sugestão'})`), td(String(x.n), true),
+          h('td', x.app.source === 'varias' ? null : h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.target.disabled = true; try { await api('POST', '/api/frota/combustivel/cartao', { label: x.label, type: typeFor(x.office), plate: x.office.plate, since: firstAt(x.label) }); reload(); } catch (err) { e.target.disabled = false; e.target.textContent = err.message; } } }, `Associar a ${x.office.plate}`)))))));
+    }
     if (sensors.length) add(h('div', { class: 'panel' }, h('h3', `Centralina não deteta abastecimentos (${sensors.length})`),
       h('p', { class: 'muted small' }, 'Nestas viaturas a Cartrack detetou menos de 30% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).'),
       table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: 'Detetados pela Cartrack', n: true }], sensors.map((s) => h('tr',
@@ -1837,12 +1900,12 @@ function fuelBody(d, reload, openRoute) {
     add(h('p', { class: 'muted small' }, 'Cartões com matrícula ficam associados ao próprio carro. Genéricos e administrativos: associação por data (histórico). «Alterar» acrescenta uma nova associação a partir da data escolhida; as anteriores continuam a valer para o passado.'),
       table(['Cartão', 'Tipo', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, { t: 'Alertas', n: true }, ''], d.cards.map((c) => {
         const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 8 },
-          c.kind === 'matricula' ? h('span', { class: 'small muted' }, 'Cartão com a matrícula do carro: associação automática.') : [linkForm(c.label),
+          [c.kind === 'matricula' ? h('p', { class: 'small muted' }, 'Cartão com a matrícula do carro: sem associação, conta para esse carro. Associe só se for usado noutra viatura (ex.: carro de funcionário).') : null, linkForm(c.label),
             linkHist(c)]));
         return [h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
-          h('td', c.kind === 'matricula' ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || c.current.person || d.linkTypes[c.current.type]), c.current.plate && c.current.person ? h('span', ` + ${c.current.person}`) : null, ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
+          h('td', c.kind === 'matricula' && !c.current ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || c.current.person || d.linkTypes[c.current.type]), c.current.plate && c.current.person ? h('span', ` + ${c.current.person}`) : null, ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
           td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true), h('td', { class: 'n' }, c.alerts ? chip('bad', String(c.alerts)) : '0'),
-          h('td', c.kind === 'matricula' ? null : h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar'))), more];
+          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar'))), more];
       }).flat()));
   }
   if (mem.fuTab === 'admin') {
@@ -1859,12 +1922,13 @@ function fuelBody(d, reload, openRoute) {
           linkForm(c.label, c.current ? { type: c.current.type, plate: c.current.plate, workerId: c.current.workerId } : { type: 'nenhum', since: rows.filter((r) => r.label === c.label).map((r) => r.at.slice(0, 10)).sort()[0] })),
         linkHist(c));
     };
+    const officeOf = (c) => (d.officeByLabel?.[c.label] ? h('div', { class: 'small' }, 'Escritório: ', h('b', d.officeByLabel[c.label].plate), ` ${[d.officeByLabel[c.label].brand, d.officeByLabel[c.label].model].filter(Boolean).join(' ')}`) : null);
     const totals = (c) => h('span', { class: 'small muted' }, `${c.n} abast. · ${num(c.litres, 0)} L · ${eur(c.amount, 0)}`);
     const pending = admin.filter((c) => !c.alias || !c.current), done = admin.filter((c) => c.alias && c.current);
     const rowsDone = done.map((c) => {
       const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 6 }, editor(c)));
       return [h('tr', h('td', h('b', cardName(c.label)), h('div', { class: 'muted small' }, `…${end4(c)}`)),
-        h('td', linkText(c.current), h('div', { class: 'muted small' }, `desde ${dateLabel(c.current.since)}`)),
+        h('td', linkText(c.current), h('div', { class: 'muted small' }, `desde ${dateLabel(c.current.since)}`), officeOf(c)),
         td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true),
         h('td', h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false', onclick: (ev) => { more.hidden = !more.hidden; ev.target.setAttribute('aria-expanded', String(!more.hidden)); ev.target.textContent = more.hidden ? 'Editar' : 'Fechar'; } }, 'Editar'))), more];
     }).flat();
@@ -1876,7 +1940,7 @@ function fuelBody(d, reload, openRoute) {
     add(h('p', { class: 'muted small' }, 'O extrato da Cepsa só traz «515798002-», sem a letra: cada cartão distingue-se pelos 4 últimos dígitos. Defina uma vez a letra e a associação (carro, pessoa ou os dois); depois fica guardado e pode ser alterado em «Editar». Com carro, os abastecimentos são cruzados com a Cartrack.'),
       admin.length ? null : h('p', { class: 'muted' }, 'Ainda não apareceram cartões administrativos nos extratos importados.'),
       pending.length ? h('div', { class: 'panel fuadm-pending' }, h('h3', `Por definir (${pending.length})`),
-        pending.map((c) => h('div', { class: 'fuadm-card' }, h('div', h('b', cardName(c.label)), ' ', chip('warn', [!c.alias ? 'sem letra' : null, !c.current ? 'sem associação' : null].filter(Boolean).join(' · ')), ' ', totals(c)), editor(c)))) : null,
+        pending.map((c) => h('div', { class: 'fuadm-card' }, h('div', h('b', cardName(c.label)), ' ', chip('warn', [!c.alias ? 'sem letra' : null, !c.current ? 'sem associação' : null].filter(Boolean).join(' · ')), ' ', totals(c), officeOf(c)), editor(c)))) : null,
       done.length ? table(['Cartão', 'Associação', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, ''], rowsDone) : null,
       byPerson.size ? fold(`Por pessoa (${new Set([...byPerson.values()].map((e) => e.person)).size})`, table(['Pessoa', 'Mês', 'Cartões', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }],
         [...byPerson.values()].sort((x, y) => x.person.localeCompare(y.person, 'pt') || y.month.localeCompare(x.month)).map((e) => h('tr', h('td', h('b', e.person)), td(monthLabel(e.month)), td([...e.cards].join(', ')), td(String(e.n), true), td(num(e.l, 0), true), td(eur(e.eur, 0), true))))) : null,
@@ -1901,7 +1965,7 @@ function fuelBody(d, reload, openRoute) {
       h('span', { title: `${T.ok} de ${T.checkable} verificáveis` }, h('b', pct == null ? '—' : `${pct}%`), ' conferem com a Cartrack'),
       h('a', { href: '#', class: T.alerts ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'alertas'; remember(); render(); } }, h('b', String(T.alerts)), ' alertas'),
       h('a', { href: '#', class: T.toLink ? 'bad' : '', onclick: (e) => { e.preventDefault(); mem.fuTab = 'associar'; remember(); render(); } }, h('b', String(T.toLink)), ' cartões de combustível por associar'),
-      h('span', { class: 'fvgrow' }), fuelPane.importBtn ?? null),
+      h('span', { class: 'fvgrow' }), isMaster() ? h('button', { class: 'btn', type: 'button', title: 'Excel do escritório: viatura e cartão de combustível (só master)', onclick: () => officeImportDialog(d.linkTypes, () => { fuCache = null; render(); }) }, icon('upload'), ' Importar controlo de frota') : null, fuelPane.importBtn ?? null),
     h('div', { class: 'toolbar' }, seg(tabs, mem.fuTab, (k) => { mem.fuTab = k; remember(); render(); })),
     pane);
 }
