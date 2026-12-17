@@ -46,6 +46,7 @@ const SAMPLE = { data: [
 test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais no servidor; erros explicados', async () => {
   const { server, login } = await boot();
   const ct = await fakeCartrack((req, res) => {
+    if (req.headers.authorization === `Basic ${Buffer.from('FICT00001:falha-servico').toString('base64')}`) { res.writeHead(503); res.end('{}'); return; }
     if (req.headers.authorization !== `Basic ${Buffer.from('FICT00001:chave-ficticia').toString('base64')}`) { res.writeHead(401); res.end('{}'); return; }
     res.writeHead(200, { 'content-type': 'application/json' });
     if (req.url.startsWith('/rest/vehicles?')) { res.end(JSON.stringify({ data: [{ vehicle_id: 101, manufacturer: 'Ford', model: 'Tourneo Custom', vehicle_type: 'Van', colour: 'Branco' }, { vehicle_id: 102, manufacturer: 'Renault', model: 'Clio', vehicle_type: 'Car' }] })); return; }
@@ -56,7 +57,7 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
     // sem configuração: explica o que falta
     delete process.env.CARTRACK_USER; delete process.env.CARTRACK_KEY; resetFleetCache();
     let r = await m('GET', '/api/frota');
-    assert.equal(r.status, 503); assert.match(r.json.error, /CARTRACK_USER/);
+    assert.equal(r.status, 503); assert.match(r.json.error, /não está configurada/);
     Object.assign(process.env, { CARTRACK_URL: ct.url, CARTRACK_USER: 'FICT00001', CARTRACK_KEY: 'chave-ficticia' });
     // outros perfis: a rota não existe
     assert.equal((await g('GET', '/api/frota')).status, 404);
@@ -80,6 +81,13 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
     process.env.CARTRACK_KEY = 'errada'; resetFleetCache();
     r = await m('GET', '/api/frota');
     assert.equal(r.status, 502); assert.match(r.json.error, /recusou/);
+    // motivos legíveis: falha do serviço deles e falta de ligação
+    process.env.CARTRACK_KEY = 'falha-servico'; resetFleetCache();
+    r = await m('GET', '/api/frota');
+    assert.equal(r.status, 502); assert.match(r.json.error, /falha no serviço deles \(erro 503\)/);
+    process.env.CARTRACK_URL = 'http://127.0.0.1:9/rest'; resetFleetCache();
+    r = await m('GET', '/api/frota');
+    assert.equal(r.status, 502); assert.match(r.json.error, /Não foi possível ligar ao servidor da Cartrack/);
   } finally {
     server.close(); ct.srv.close(); resetFleetCache();
     for (const k of ['CARTRACK_URL', 'CARTRACK_USER', 'CARTRACK_KEY']) delete process.env[k];

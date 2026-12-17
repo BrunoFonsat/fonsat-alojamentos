@@ -35,16 +35,24 @@ const bool = (v) => (v == null ? null : v === true || v === 'true' || v === 1);
 export const fleetBase = () => (process.env.CARTRACK_URL || DEFAULT_URL).replace(/\/+$/, '');
 const authHeader = () => `Basic ${Buffer.from(`${process.env.CARTRACK_USER}:${process.env.CARTRACK_KEY}`).toString('base64')}`;
 
+// Motivo legível de cada falha (é mostrado a quem usa a app, ex.: na importação do controlo de frota)
+const netFail = (e, ms) => (e?.name === 'TimeoutError' || e?.name === 'AbortError'
+  ? fail(502, `A Cartrack demorou mais de ${Math.round(ms / 1000)} segundos a responder (serviço lento ou em baixo do lado deles). Tente de novo dentro de momentos.`)
+  : fail(502, 'Não foi possível ligar ao servidor da Cartrack (falha de rede ou serviço deles indisponível). Tente de novo dentro de momentos.'));
+const httpFail = (status) => fail(502, status >= 500
+  ? `A Cartrack está com uma falha no serviço deles (erro ${status}). Tente mais tarde.`
+  : `A Cartrack não aceitou o pedido (erro ${status}).`);
+
 /** GET genérico à Cartrack (só leitura). Devolve o JSON; erros com status para o HttpError. */
 export async function ctGet(path, timeout = 60000) {
-  if (!fleetConfigured()) throw fail(503, 'A integração Cartrack ainda não está configurada (CARTRACK_USER e CARTRACK_KEY).');
+  if (!fleetConfigured()) throw fail(503, 'A ligação à Cartrack não está configurada no servidor da app (faltam o utilizador e a chave de acesso).');
   let r;
   try { r = await fetch(`${fleetBase()}${path}`, { headers: { authorization: authHeader(), accept: 'application/json' }, signal: AbortSignal.timeout(timeout) }); }
-  catch { throw fail(502, 'Não foi possível contactar a Cartrack. Tente de novo dentro de momentos.'); }
-  if (r.status === 401 || r.status === 403) throw fail(502, 'A Cartrack recusou o utilizador ou a chave API (verifique CARTRACK_USER e CARTRACK_KEY).');
-  if (r.status === 429) throw fail(503, 'A Cartrack pediu para esperar (limite de pedidos). Tente dentro de um minuto.');
+  catch (e) { throw netFail(e, timeout); }
+  if (r.status === 401 || r.status === 403) throw fail(502, 'A Cartrack recusou a chave de acesso da app (pode ter sido alterada ou desativada na conta Cartrack).');
+  if (r.status === 429) throw fail(503, 'A Cartrack pediu para esperar: foram feitos demasiados pedidos seguidos (limite deles). Tente dentro de um minuto.');
   if (r.status === 404) return { data: [] };
-  if (!r.ok) throw fail(502, `A Cartrack respondeu com erro (${r.status}).`);
+  if (!r.ok) throw httpFail(r.status);
   try { return await r.json(); } catch { throw fail(502, 'Resposta da Cartrack inválida.'); }
 }
 
@@ -78,7 +86,7 @@ async function fleetDetails(base, key) {
 
 /** Estado mais recente das viaturas: [{ id, plate, name, kind, model, type, colour, lat, lng, at, speed, ignition, idling, bearing, addr }]. */
 export async function fleetStatus() {
-  if (!fleetConfigured()) throw fail(503, 'A integração Cartrack ainda não está configurada (CARTRACK_USER e CARTRACK_KEY).');
+  if (!fleetConfigured()) throw fail(503, 'A ligação à Cartrack não está configurada no servidor da app (faltam o utilizador e a chave de acesso).');
   const base = (process.env.CARTRACK_URL || DEFAULT_URL).replace(/\/+$/, '');
   const key = `${base}|${process.env.CARTRACK_USER}`;
   if (cache && cache.key === key && Date.now() - cache.at < CACHE_MS) return { ...cache.data, cached: true };
@@ -88,13 +96,13 @@ export async function fleetStatus() {
       headers: { authorization: authHeader(), accept: 'application/json' },
       signal: AbortSignal.timeout(15000),
     });
-  } catch { throw fail(502, 'Não foi possível contactar a Cartrack. Tente de novo dentro de momentos.'); }
-  if (r.status === 401 || r.status === 403) throw fail(502, 'A Cartrack recusou o utilizador ou a chave API (verifique CARTRACK_USER e CARTRACK_KEY).');
+  } catch (e) { throw netFail(e, 15000); }
+  if (r.status === 401 || r.status === 403) throw fail(502, 'A Cartrack recusou a chave de acesso da app (pode ter sido alterada ou desativada na conta Cartrack).');
   if (r.status === 429) {
     if (cache && cache.key === key) return { ...cache.data, cached: true, stale: true };
-    throw fail(503, 'A Cartrack pediu para esperar (limite de pedidos). Tente dentro de um minuto.');
+    throw fail(503, 'A Cartrack pediu para esperar: foram feitos demasiados pedidos seguidos (limite deles). Tente dentro de um minuto.');
   }
-  if (!r.ok) throw fail(502, `A Cartrack respondeu com erro (${r.status}).`);
+  if (!r.ok) throw httpFail(r.status);
   let j;
   try { j = await r.json(); } catch { throw fail(502, 'Resposta da Cartrack inválida.'); }
   const rows = Array.isArray(j?.data) ? j.data : [];
