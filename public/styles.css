@@ -381,3 +381,18 @@ ul.fleetres li>.muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .carcl .cic{background:#1f2937}
 .carcl .cn{position:absolute;top:-6px;right:-8px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;border:1.5px solid #fff;background:#0d857f;color:#fff;font:700 10px/14px system-ui,sans-serif;text-align:center;box-sizing:border-box}
 .carpop{display:grid;gap:3px;min-width:170px}
+
+/* Rastreio de viaturas (#/rastreioviaturas) */
+.fv .head .btn{align-self:flex-start}
+.fvsec{margin-top:14px}
+.fvsec h2{margin:0 0 6px}
+.fvdates{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fvdates input[type=date]{width:auto}
+.fvmap{height:440px;margin:8px 0;border-radius:10px}
+table.fvrank th.sortable{cursor:pointer;white-space:nowrap}
+table.fvrank th.sortable:hover{color:var(--acc)}
+td.fvwarn{color:#b45309;font-weight:600}
+td.fvbad{color:#dc2626;font-weight:700}
+.fvroute .head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+@media (max-width:560px){.fvmap{height:320px}}
+.dup-choice { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

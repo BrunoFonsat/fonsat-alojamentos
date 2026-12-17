@@ -6,6 +6,7 @@ import { DELEGATIONS, ENTITIES, ROLE_LABEL, validate, isDate, coordsFromUrl, ASS
 import { buildWorkbook, readWorkbook, planHouses, planWorkers, HOUSE_COLS } from './excel.js';
 import { contractReader, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from './contrato.js';
 import { fleetStatus } from './cartrack.js';
+import { fleetSummary, fleetRoute } from './frota.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
@@ -1244,6 +1245,12 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
     if (m === 'GET' && p === '/api/frota') {
       if (!isMaster(u)) throw new HttpError(404, 'Não encontrado.');
       try { return send(res, 200, await fleetStatus()); } catch (e) { throw new HttpError(e.status || 502, e.message); }
+    }
+    // rastreio de viaturas (página própria): master e gestores; os outros perfis não veem a rota
+    if (m === 'GET' && (p === '/api/frota/resumo' || p === '/api/frota/rota')) {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      const q = Object.fromEntries(u0.searchParams);
+      try { return send(res, 200, p.endsWith('resumo') ? await fleetSummary(db, q) : await fleetRoute(q)); } catch (e) { throw new HttpError(e.status || 502, e.message); }
     }
     if (m === 'GET' && (p === '/api/excel/modelo' || p === '/api/excel/exportar')) {
       const day = new Date().toISOString().slice(0, 10);

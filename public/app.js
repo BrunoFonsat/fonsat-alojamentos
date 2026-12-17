@@ -1225,7 +1225,8 @@ function viewMap() {
       (i, n) => { status.textContent = n ? `A localizar alojamentos no mapa pela morada… ${i} de ${n}` : ''; if (!n) showMissing(); }, alive);
   });
   return h('div',
-    h('div', { class: 'head' }, h('div', h('h1', 'Mapa'), h('div', { class: 'sub' }, `${list.length} de ${scope.length} alojamentos${del ? ` · ${delLabel(del)}` : ''}`))),
+    h('div', { class: 'head' }, h('div', h('h1', 'Mapa'), h('div', { class: 'sub' }, `${list.length} de ${scope.length} alojamentos${del ? ` · ${delLabel(del)}` : ''}`)),
+      canFleet() && !isDir() ? h('a', { class: 'btn', href: '#/rastreioviaturas', target: '_blank', rel: 'noopener', title: 'Abre noutro separador' }, icon('map'), ' Rastreio de viaturas ↗') : null),
     // aviso bem visível quando há filtros que escondem casas
     (() => {
       const active = [seesAll() && mem.mapDel ? `só ${delLabel(mem.mapDel)}` : null, mem.mapRegion ? `região ${mem.mapRegion}` : null,
@@ -1245,6 +1246,190 @@ function viewMap() {
 }
 
 // ---------- ficha da casa ----------
+// ---------- Rastreio de viaturas (#/rastreioviaturas): master e gestores ----------
+// Ranking de consumo (L/100 km), velocidades, viaturas paradas há mais de 48 h e rota por dia/semana/período.
+const canFleet = () => user?.role === 'master' || user?.role === 'gestor';
+const FV_PERIODS = [['1', 'Hoje'], ['7', '7 dias'], ['30', '30 dias'], ['p', 'Período']];
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayStart = (s) => new Date(`${s}T00:00:00`);
+/** Período escolhido → { from, to } (datas locais). */
+function fvRange() {
+  const now = new Date(), today = dayStart(isoDay(now));
+  if (mem.fvDays === 'p' && mem.fvFrom && mem.fvTo && mem.fvFrom <= mem.fvTo) return { from: dayStart(mem.fvFrom), to: new Date(+dayStart(mem.fvTo) + 864e5) };
+  const n = Number(mem.fvDays) || 7;
+  return { from: new Date(+today - (n - 1) * 864e5), to: now };
+}
+const hoursLabel = (hrs) => (hrs == null ? 'mais de 30 dias' : hrs >= 48 ? `${Math.floor(hrs / 24)} dias` : `${hrs} h`);
+let fvCache = null; // { key, at, data } — o resumo demora ~30 s: reaproveita-se durante 5 min
+const FV_COLS = [
+  ['plate', 'Viatura'], ['km', 'Km', true], ['trips', 'Viagens', true], ['litres', 'Litros', true], ['l100', 'L/100 km', true],
+  ['avg', 'Vel. média', true], ['max', 'Pico', true], ['overPct', 'Acima do limite', true],
+];
+
+function viewFleetPage() {
+  mem.fvDays ??= '7'; mem.fvSort ??= 'l100';
+  if (mem.fvDays === 'p') { mem.fvFrom ??= isoDay(new Date(Date.now() - 6 * 864e5)); mem.fvTo ??= isoDay(new Date()); }
+  const { from, to } = fvRange();
+  const key = `${+from}|${mem.fvDays === 'p' ? +to : 'now'}`;
+  const body = h('div', h('p', { class: 'muted' }, 'A carregar dados da Cartrack… (a primeira vez pode demorar até 30 segundos)'));
+  const routeBox = h('div');
+  const datesBar = mem.fvDays === 'p' ? h('span', { class: 'fvdates' },
+    h('input', { type: 'date', value: mem.fvFrom ?? isoDay(new Date(Date.now() - 6 * 864e5)), max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { mem.fvFrom = e.target.value; remember(); render(); } }), ' até ',
+    h('input', { type: 'date', value: mem.fvTo ?? isoDay(new Date()), max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { mem.fvTo = e.target.value; remember(); render(); } })) : null;
+  const page = h('div', { class: 'fv' },
+    h('div', { class: 'head' }, h('div', h('h1', 'Rastreio de viaturas'), h('div', { class: 'sub' }, 'Dados da Cartrack · consumo, velocidades, viaturas paradas e rotas')),
+      h('a', { class: 'btn ghost', href: '#/mapa' }, icon('map'), ' Mapa')),
+    h('div', { class: 'toolbar' }, seg(FV_PERIODS, mem.fvDays, (v) => { mem.fvDays = v; remember(); render(); }), datesBar,
+      h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { fvCache = null; render(); } }, 'Atualizar')),
+    routeBox, body);
+
+  const load = async (quiet = false) => {
+    let d;
+    try {
+      if (fvCache && fvCache.key === key && Date.now() - fvCache.at < 5 * 60e3 && !quiet) d = fvCache.data;
+      else { d = await api('GET', `/api/frota/resumo?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`); fvCache = { key, at: Date.now(), data: d }; }
+    } catch (e) { if (page.isConnected) body.replaceChildren(alert('bad', e.message)); return; }
+    if (!page.isConnected) return;
+    body.replaceChildren(fleetBody(d, routeBox, from, to));
+    // abastecimentos ainda a copiar da Cartrack: volta a pedir daqui a 20 s
+    if (d.fills.pending && !d.fills.error) setTimeout(() => { if (page.isConnected) load(true); }, 20000);
+  };
+  mounts.push(() => load());
+  return page;
+}
+
+function fleetBody(d, routeBox, from, to) {
+  const V = d.vehicles;
+  const moved = V.filter((v) => v.km > 0);
+  const km = V.reduce((s, v) => s + v.km, 0), litres = V.reduce((s, v) => s + v.litres, 0);
+  const withL = V.filter((v) => v.l100 != null), kmL = withL.reduce((s, v) => s + v.tankKm, 0), lL = withL.reduce((s, v) => s + v.tankL, 0);
+  const stopped = V.filter((v) => v.stoppedH == null || v.stoppedH > d.stopH).sort((a, b) => (b.stoppedH ?? 1e9) - (a.stoppedH ?? 1e9));
+  const openRoute = (v, day) => fleetRoute(routeBox, v, day, from, to);
+
+  // ranking (clicar no cabeçalho muda a ordem)
+  const sortKey = mem.fvSort;
+  const val = (v) => (sortKey === 'plate' ? v.plate : v[sortKey]);
+  const rows = [...V].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (sortKey === 'plate') return String(x).localeCompare(String(y));
+    return (y ?? -1) - (x ?? -1) || b.km - a.km;
+  });
+  const th = ([k, label, n]) => h('th', { class: `${n ? 'n ' : ''}sortable`, scope: 'col', 'aria-sort': k === sortKey ? 'descending' : null, tabindex: 0,
+    onclick: () => { mem.fvSort = k; remember(); render(); }, onkeydown: (e) => { if (e.key === 'Enter') { mem.fvSort = k; remember(); render(); } } }, label, k === sortKey ? ' ▾' : '');
+  const fmt1 = (x) => (x == null ? '—' : num(x, 1));
+  const rank = h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
+    h('thead', h('tr', h('th', { class: 'n', scope: 'col' }, '#'), FV_COLS.map(th), h('th', { scope: 'col' }, ''))),
+    h('tbody', rows.map((v, i) => h('tr', { class: 'link', onclick: () => openRoute(v) },
+      td(String(i + 1), true),
+      h('td', h('b', v.plate), ' ', v.kind === 'van' ? chip('s', 'carrinha') : null, h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · ') || '—')),
+      td(num(v.km, 0), true), td(String(v.trips), true),
+      h('td', { class: 'n', title: v.roughFills ? `${v.roughFills} abastecimento(s) com leitura pouco precisa` : '' }, v.litres ? num(v.litres, 0) : '—', v.roughFills ? ' *' : ''),
+      h('td', { class: 'n', title: v.l100 == null ? (v.fills < 2 ? 'Precisa de pelo menos 2 abastecimentos no período' : 'Menos de 100 km entre o primeiro e o último abastecimento') : `${num(v.tankL, 0)} L em ${num(v.tankKm, 0)} km (entre o 1.º e o último abastecimento)` }, v.l100 == null ? h('span', { class: 'muted' }, '—') : h('b', fmt1(v.l100))),
+      td(v.avg == null ? '—' : `${v.avg} km/h`, true),
+      h('td', { class: `n${v.max >= 140 ? ' fvbad' : v.max >= 120 ? ' fvwarn' : ''}` }, v.max == null ? '—' : `${v.max} km/h`),
+      h('td', { class: 'n', title: v.overMin ? `${v.overMin} min acima do limite da estrada` : '' }, v.overPct == null ? '—' : `${fmt1(v.overPct)}%`),
+      h('td', h('button', { class: 'btn sm', type: 'button', onclick: (e) => { e.stopPropagation(); openRoute(v); } }, 'Rota')))))));
+
+  const fillNote = d.fills.error ? alert('warn', `Não foi possível copiar os abastecimentos da Cartrack: ${d.fills.error}`)
+    : d.fills.pending ? alert('info', `A copiar da Cartrack os abastecimentos detetados pela centralina: faltam ${d.fills.pending} dia(s). Os litros e o L/100 km vão aparecendo (atualiza sozinho).`) : null;
+
+  return h('div',
+    h('div', { class: 'kpis' },
+      kpi('Viaturas', String(V.length), `${moved.length} andaram no período`),
+      kpi('Km percorridos', num(km, 0), `${num(V.reduce((s, v) => s + v.trips, 0), 0)} viagens`),
+      kpi('Litros abastecidos', num(litres, 0), 'detetados pela centralina'),
+      kpi('Consumo médio (L/100 km)', kmL ? num((lL / kmL) * 100, 1) : '—', `${withL.length} viaturas com dados`),
+      kpi(`Paradas há +${d.stopH} h`, String(stopped.length), stopped.filter((v) => v.silentH > d.stopH).length ? `${stopped.filter((v) => v.silentH > d.stopH).length} sem sinal da centralina` : 'todas com sinal', stopped.length ? 'bad' : '')),
+    fillNote,
+    stopped.length ? h('section', { class: 'panel fvsec' },
+      h('h2', `Viaturas paradas há mais de ${d.stopH} horas`),
+      h('p', { class: 'muted small' }, '«Sem sinal» quer dizer que a centralina também não comunica: pode ser bateria, avaria do equipamento ou viatura numa garagem sem rede.'),
+      table(['Viatura', 'Parada há', 'Última viagem', 'Estado', 'Onde está', ''], stopped.map((v) => h('tr',
+        h('td', h('b', v.plate), h('div', { class: 'muted small' }, v.model || '—')),
+        td(hoursLabel(v.stoppedH)), td(v.lastMove ? fleetWhen(new Date(v.lastMove)) : '—'),
+        h('td', v.silentH != null && v.silentH > d.stopH ? chip('bad', `sem sinal há ${hoursLabel(v.silentH)}`) : chip('ok', 'com sinal')),
+        h('td', { class: 'small' }, v.addr || '—'),
+        h('td', v.lastMove ? h('button', { class: 'btn sm', type: 'button', title: 'Rota do último dia em que andou', onclick: () => openRoute(v, isoDay(new Date(v.lastMove))) }, 'Rota') : null))))) : null,
+    h('section', { class: 'panel fvsec' },
+      h('h2', 'Ranking de consumo'),
+      h('p', { class: 'muted small' }, 'Ordenado por L/100 km, calculado de depósito a depósito: litros abastecidos depois do 1.º abastecimento ÷ km do conta-quilómetros entre o 1.º e o último. Precisa de 2 abastecimentos no período (escolha 30 dias para valores mais fiáveis). * = algum abastecimento com leitura pouco precisa. Clique numa viatura para ver a rota. «Acima do limite» = % do tempo a conduzir acima do limite da estrada.'),
+      rank));
+}
+
+/** Rota de uma viatura: dia / semana / período, mapa com o percurso e lista das viagens. */
+function fleetRoute(box, v, day, from, to) {
+  const st = { mode: 'dia', day: day ?? (v.lastMove ? isoDay(new Date(Math.min(+new Date(v.lastMove), +to - 1))) : isoDay(new Date())), from: isoDay(from), to: isoDay(new Date(+to - 1)) };
+  const mapEl = h('div', { class: 'map fvmap' });
+  const info = h('div', { class: 'small muted', 'aria-live': 'polite' });
+  const list = h('div');
+  const bar = h('div', { class: 'toolbar' });
+  let m = null, layer = null;
+  const range = () => {
+    if (st.mode === 'dia') return [dayStart(st.day), new Date(+dayStart(st.day) + 864e5)];
+    if (st.mode === 'semana') { const d = dayStart(st.day), wd = (d.getDay() + 6) % 7; const a = new Date(+d - wd * 864e5); return [a, new Date(+a + 7 * 864e5)]; }
+    return [dayStart(st.from), new Date(+dayStart(st.to) + 864e5)];
+  };
+  const drawBar = () => bar.replaceChildren(
+    seg([['dia', 'Dia'], ['semana', 'Semana'], ['periodo', 'Período']], st.mode, (k) => { st.mode = k; drawBar(); load(); }),
+    st.mode === 'periodo'
+      ? h('span', { class: 'fvdates' }, h('input', { type: 'date', value: st.from, max: isoDay(new Date()), 'aria-label': 'De', onchange: (e) => { st.from = e.target.value; load(); } }), ' até ',
+        h('input', { type: 'date', value: st.to, max: isoDay(new Date()), 'aria-label': 'Até', onchange: (e) => { st.to = e.target.value; load(); } }))
+      : h('span', { class: 'fvdates' },
+        h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Anterior', onclick: () => { st.day = isoDay(new Date(+dayStart(st.day) - (st.mode === 'semana' ? 7 : 1) * 864e5)); drawBar(); load(); } }, '‹'),
+        h('input', { type: 'date', value: st.day, max: isoDay(new Date()), 'aria-label': st.mode === 'semana' ? 'Um dia da semana' : 'Dia', onchange: (e) => { st.day = e.target.value; load(); } }),
+        h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Seguinte', onclick: () => { st.day = isoDay(new Date(Math.min(Date.now(), +dayStart(st.day) + (st.mode === 'semana' ? 7 : 1) * 864e5))); drawBar(); load(); } }, '›')));
+  let seq = 0;
+  const load = async () => {
+    const [a, b] = range(), my = ++seq;
+    if (+b - +a > 31 * 864e5) { info.textContent = 'Escolha no máximo 31 dias.'; return; }
+    info.textContent = 'A carregar a rota da Cartrack…';
+    let r;
+    try { r = await api('GET', `/api/frota/rota?plate=${encodeURIComponent(v.plate)}&from=${encodeURIComponent(a.toISOString())}&to=${encodeURIComponent(new Date(Math.min(+b, Date.now())).toISOString())}`); }
+    catch (e) { if (my === seq) info.textContent = e.message; return; }
+    if (my !== seq || !box.isConnected) return;
+    drawRoute(r);
+  };
+  const drawRoute = (r) => {
+    if (layer) layer.remove();
+    layer = L.featureGroup().addTo(m);
+    const P = r.points;
+    // uma linha por viagem (pontos entre o início e o fim), para não ligar o fim de uma ao início da seguinte com uma reta
+    const tripLines = new Map(); // índice da viagem → linha
+    r.trips.forEach((t, i) => { const s = P.filter((p) => p[3] >= t.start && p[3] <= (t.end ?? t.start)).map((p) => [p[0], p[1]]); if (s.length > 1) tripLines.set(i, L.polyline(s, { color: '#2563eb', weight: 4, opacity: 0.85 }).addTo(layer)); });
+    if (!tripLines.size && P.length > 1) L.polyline(P.map((p) => [p[0], p[1]]), { color: '#2563eb', weight: 4, opacity: 0.85 }).addTo(layer);
+    // acima do limite da estrada: troços a vermelho por cima da linha azul (passar o rato mostra a velocidade máxima do troço)
+    const over = P.filter((p) => p[4]);
+    let run = [];
+    const flush = () => { if (run.length) { const top = run.reduce((x, p) => (p[2] > x[2] ? p : x), run[0]); const pts = run.length > 1 ? run.map((p) => [p[0], p[1]]) : [[run[0][0], run[0][1]], [run[0][0], run[0][1]]];
+      L.polyline(pts, { color: '#dc2626', weight: 6, opacity: 0.9 }).bindTooltip(`${top[2]} km/h${top[5] ? ` (limite ${top[5]})` : ''} · ${fleetWhen(new Date(top[3]))}`, { sticky: true }).addTo(layer); } run = []; };
+    P.forEach((p, i) => { if (p[4]) { if (!run.length && i > 0 && !P[i - 1][4]) run.push(P[i - 1]); run.push(p); } else flush(); });
+    flush();
+    const overShare = P.length ? Math.round((over.length / P.length) * 100) : 0;
+    if (P.length) {
+      L.circleMarker([P[0][0], P[0][1]], { radius: 7, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1 }).bindTooltip(`Início · ${fleetWhen(new Date(P[0][3]))}`).addTo(layer);
+      const z = P.at(-1); L.circleMarker([z[0], z[1]], { radius: 7, color: '#fff', weight: 2, fillColor: '#111827', fillOpacity: 1 }).bindTooltip(`Fim · ${fleetWhen(new Date(z[3]))}`).addTo(layer);
+      m.fitBounds(layer.getBounds().pad(0.1), { maxZoom: 15 });
+    }
+    const T = r.trips, km = T.reduce((s, t) => s + t.km, 0), mx = Math.max(0, ...T.map((t) => t.max ?? 0));
+    const drv = T.reduce((s, t) => s + Math.max(0, t.secs - t.idle), 0) / 3600;
+    info.textContent = T.length ? `${T.length} viagens · ${num(km, 0)} km · velocidade média ${drv > 0.05 ? Math.round(km / drv) : '—'} km/h · pico ${mx || '—'} km/h · ${over.length ? `${overShare}% do percurso acima do limite (a vermelho)` : 'sem excessos registados'}` : 'Sem viagens neste período.';
+    const dur = (s) => `${Math.floor(s / 3600) ? `${Math.floor(s / 3600)} h ` : ''}${Math.round((s % 3600) / 60)} min`;
+    list.replaceChildren(T.length ? table(['Início', 'Fim', 'Duração', { t: 'Km', n: true }, { t: 'Pico', n: true }, 'De → Para'],
+      T.map((t, i) => h('tr', { class: 'link', title: 'Mostrar esta viagem no mapa', onclick: () => { const pl = tripLines.get(i); if (pl) { m.fitBounds(pl.getBounds().pad(0.2)); tripLines.forEach((x) => x.setStyle({ color: x === pl ? '#f59e0b' : '#2563eb' })); pl.bringToFront(); } } },
+        td(fleetWhen(new Date(t.start))), td(t.end ? new Date(t.end).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) : '—'), td(dur(t.secs)),
+        td(num(t.km, 1), true), h('td', { class: `n${t.max >= 140 ? ' fvbad' : t.max >= 120 ? ' fvwarn' : ''}` }, t.max == null ? '—' : `${t.max} km/h`),
+        h('td', { class: 'small' }, `${t.from || '—'} → ${t.to || '—'}`)))) : null);
+  };
+  box.replaceChildren(h('section', { class: 'panel fvsec fvroute' },
+    h('div', { class: 'head' }, h('div', h('h2', `Rota · ${v.plate}`), h('div', { class: 'muted small' }, [v.model, v.colour].filter(Boolean).join(' · '))),
+      h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Fechar rota', onclick: () => { if (m) { m.remove(); maps = maps.filter((x) => x !== m); } box.replaceChildren(); } }, '✕')),
+    bar, info, mapEl, list));
+  drawBar();
+  if (m) m.remove();
+  m = makeMap(mapEl, [41.9, -4.5], 6);
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  load();
+}
 const TABS = [['ocupantes', 'Ocupantes'], ['custos', 'Custos'], ['dados', 'Dados'], ['patrimonio', 'Património'], ['investimentos', 'Investimentos'], ['carencias', 'Carências'], ['historico', 'Histórico']];
 function viewHouse(id) {
   const x = house(id);
@@ -2588,14 +2773,15 @@ function render() {
   if (!D && !user.mustChange) { main.replaceChildren(h('p', { class: 'muted' }, 'A carregar…')); return; }
   if (user.mustChange) { document.getElementById('side').replaceChildren(); document.body.classList.add('anon'); main.replaceChildren(viewNewPassword()); return; }
   // diretor: só a Visão do Diretor, o mapa, as fichas e as suas definições
-  if (isDir() && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
+  if (route === 'rastreioviaturas' && !canFleet()) route = '';
+  if (isDir() && !(route === 'rastreioviaturas' && canFleet()) && !(route === '' || route === 'mapa' || route === 'patrimonio' || route === 'definicoes' || /^casa\/\d+$/.test(route))) { route = ''; history.replaceState(null, '', '#/'); }
   if ((route === 'utilizadores' && !isMaster()) || (route === 'historico' && noAudit())) route = '';
   document.getElementById('tip')?.setAttribute('hidden', '');
   if (!seesAll() && (route === '' || (/^d\//.test(route) && route !== `d/${user.delegation}`))) { route = `d/${user.delegation}`; history.replaceState(null, '', `#/${route}`); }
   side(route);
   const mh = /^casa\/(\d+)$/.exec(route), md = /^d\/(\w+)$/.exec(route);
   const node = mh ? viewHouse(Number(mh[1])) : md && D.delegations.some(([k]) => k === md[1]) ? viewDelegation(md[1])
-    : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
+    : route === 'rastreioviaturas' ? viewFleetPage() : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
   // animação de entrada só quando muda de página; mensagens de confirmação só animam a primeira vez
   const routeChanged = route !== lastRoute; lastRoute = route;
   node.classList?.toggle('enter', routeChanged);

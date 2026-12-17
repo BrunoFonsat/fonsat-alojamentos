@@ -84,3 +84,64 @@ test('frota Cartrack: só o master; campos mínimos (sem condutor); credenciais 
     for (const k of ['CARTRACK_URL', 'CARTRACK_USER', 'CARTRACK_KEY']) delete process.env[k];
   }
 });
+
+test('rastreio de viaturas: master e gestores; L/100 km de depósito a depósito, velocidades, paradas +48 h, rota; sem condutor', async () => {
+  const { server, login } = await boot();
+  const ctTime = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + '+00';
+  const now = Date.now(), H = 36e5;
+  const t1 = now - 30 * H, t2 = now - 6 * H; // duas viagens da AA-00-AA; a BB-11-BB não anda há mais de 30 dias
+  const trip = (id, start) => ({ trip_id: id, vehicle_id: 101, registration: 'AA-00-AA', start_timestamp: ctTime(start), end_timestamp: ctTime(start + 2 * H),
+    trip_duration_seconds: 7200, idle_time_seconds: 0, trip_distance: 200000, max_speed: 130, road_speeding_duration_seconds: 600,
+    harsh_braking_events: 1, start_location: 'Rua FictÃ­cia 1', end_location: 'Rua Fictícia 2', driver_name: 'Nome Fictício',
+    start_coordinates: { latitude: 43.3, longitude: -5.8 }, end_coordinates: { latitude: 43.5, longitude: -5.6 } });
+  const fills = [
+    { vehicle_id: 101, registration: 'AA-00-AA', fill_amount_litres: 40, fill_timestamp: ctTime(t1 - H), fill_odometer: 100000000, accurate: true },
+    { vehicle_id: 101, registration: 'AA-00-AA', fill_amount_litres: 30, fill_timestamp: ctTime(t2 + 3 * H), fill_odometer: 100400000, accurate: true },
+  ];
+  const ct = await fakeCartrack((req, res) => {
+    const u = new URL(req.url, 'http://x'), q = (k) => new Date(u.searchParams.get(k)?.replace(' ', 'T') + 'Z');
+    const inRange = (t) => { const d = new Date(t.replace(' ', 'T').replace('+00', 'Z')); return d >= q('start_timestamp') && d < q('end_timestamp'); };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (u.pathname === '/rest/vehicles/status') return res.end(JSON.stringify(SAMPLE));
+    if (u.pathname === '/rest/vehicles') return res.end(JSON.stringify({ data: [] }));
+    if (u.pathname.startsWith('/rest/trips')) return res.end(JSON.stringify({ data: [trip(1, t1), trip(2, t2)].filter((t) => inRange(t.start_timestamp)), meta: { last_page: 1 } }));
+    if (u.pathname === '/rest/fuel/fills') return res.end(JSON.stringify({ data: fills.filter((f) => inRange(f.fill_timestamp)) }));
+    if (u.pathname === '/rest/vehicles/AA-00-AA/events') return res.end(JSON.stringify({ data: [
+      { latitude: 43.3, longitude: -5.8, speed: 50, road_speed: 90, road_speeding: false, event_ts: ctTime(t2 + 60e3), driver_id: 'x' },
+      { latitude: 43.4, longitude: -5.7, speed: 130, road_speed: 120, road_speeding: true, event_ts: ctTime(t2 + 120e3) },
+      { latitude: 0, longitude: 0, speed: 0, event_ts: ctTime(t2 + 180e3) },
+    ].filter((e) => inRange(e.event_ts)) }));
+    res.end(JSON.stringify({ data: [] }));
+  });
+  Object.assign(process.env, { CARTRACK_URL: ct.url, CARTRACK_USER: 'FICT00001', CARTRACK_KEY: 'chave-ficticia' }); resetFleetCache();
+  try {
+    const m = await login('m@t.pt'), g = await login('g@t.pt'), d = await login('d@t.pt');
+    const qs = `from=${new Date(now - 7 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`;
+    assert.equal((await d('GET', `/api/frota/resumo?${qs}`)).status, 404); // diretor (e outros perfis): não existe
+    assert.equal((await g('GET', `/api/frota/resumo?${qs}`)).status, 200); // gestor vê
+    // os abastecimentos copiam-se em segundo plano: espera até não faltar nenhum dia
+    let r;
+    for (let i = 0; i < 50; i++) { r = await m('GET', `/api/frota/resumo?${qs}`); if (!r.json.fills.pending) break; await new Promise((s) => setTimeout(s, 100)); }
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const a = r.json.vehicles.find((v) => v.plate === 'AA-00-AA'), b = r.json.vehicles.find((v) => v.plate === 'BB-11-BB');
+    assert.equal(a.km, 400); assert.equal(a.trips, 2); assert.equal(a.max, 130); assert.equal(a.avg, 100);
+    assert.equal(a.litres, 70); assert.equal(a.fills, 2);
+    assert.equal(a.l100, 7.5); // 30 L (depois do 1.º abastecimento) ÷ 400 km do conta-quilómetros
+    assert.equal(a.overMin, 20); assert.equal(a.overPct, 8.3);
+    assert.ok(a.stoppedH <= 5);
+    assert.equal(b.stoppedH, null); assert.equal(b.km, 0); assert.equal(b.l100, null); // não andou nos últimos 30 dias
+    assert.ok(!JSON.stringify(r.json).includes('Fictício')); // RGPD: sem condutor
+    // período demasiado longo: erro claro
+    assert.equal((await m('GET', `/api/frota/resumo?from=${new Date(now - 200 * 24 * H).toISOString()}&to=${new Date(now).toISOString()}`)).status, 422);
+    // rota: viagens + pontos (sem 0,0), excesso marcado, moradas com acentos corrigidos
+    r = await g('GET', `/api/frota/rota?plate=AA-00-AA&from=${new Date(t2 - H).toISOString()}&to=${new Date(now).toISOString()}`);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.trips.length, 1); assert.equal(r.json.trips[0].from, 'Rua Fictícia 1');
+    assert.equal(r.json.points.length, 2); assert.deepEqual(r.json.points.map((p) => p[4]), [0, 1]);
+    assert.ok(!JSON.stringify(r.json).includes('Fictício') && !JSON.stringify(r.json).includes('driver'));
+    assert.equal((await d('GET', '/api/frota/rota?plate=AA-00-AA')).status, 404);
+  } finally {
+    server.close(); ct.srv.close(); resetFleetCache();
+    for (const k of ['CARTRACK_URL', 'CARTRACK_USER', 'CARTRACK_KEY']) delete process.env[k];
+  }
+});

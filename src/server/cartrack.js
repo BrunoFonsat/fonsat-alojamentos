@@ -23,10 +23,26 @@ export const fleetConfigured = () => !!(process.env.CARTRACK_USER && process.env
 /** Só para os testes: esquece a última resposta guardada. */
 export const resetFleetCache = () => { cache = null; details = null; };
 
+/** Corrige texto UTF-8 que chegou lido como Latin-1 («EdifÃ­cio» → «Edifício»); se não for o caso, fica igual. */
+export const fixText = (t) => { const v = String(t ?? ''); if (!/[ÃÂ]/.test(v)) return v; try { const r = Buffer.from(v, 'latin1').toString('utf8'); return r.includes('\uFFFD') ? v : r; } catch { return v; } };
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const bool = (v) => (v == null ? null : v === true || v === 'true' || v === 1);
 
+export const fleetBase = () => (process.env.CARTRACK_URL || DEFAULT_URL).replace(/\/+$/, '');
 const authHeader = () => `Basic ${Buffer.from(`${process.env.CARTRACK_USER}:${process.env.CARTRACK_KEY}`).toString('base64')}`;
+
+/** GET genérico à Cartrack (só leitura). Devolve o JSON; erros com status para o HttpError. */
+export async function ctGet(path, timeout = 60000) {
+  if (!fleetConfigured()) throw fail(503, 'A integração Cartrack ainda não está configurada (CARTRACK_USER e CARTRACK_KEY).');
+  let r;
+  try { r = await fetch(`${fleetBase()}${path}`, { headers: { authorization: authHeader(), accept: 'application/json' }, signal: AbortSignal.timeout(timeout) }); }
+  catch { throw fail(502, 'Não foi possível contactar a Cartrack. Tente de novo dentro de momentos.'); }
+  if (r.status === 401 || r.status === 403) throw fail(502, 'A Cartrack recusou o utilizador ou a chave API (verifique CARTRACK_USER e CARTRACK_KEY).');
+  if (r.status === 429) throw fail(503, 'A Cartrack pediu para esperar (limite de pedidos). Tente dentro de um minuto.');
+  if (r.status === 404) return { data: [] };
+  if (!r.ok) throw fail(502, `A Cartrack respondeu com erro (${r.status}).`);
+  try { return await r.json(); } catch { throw fail(502, 'Resposta da Cartrack inválida.'); }
+}
 
 /** Tipo, marca e modelo de cada viatura (GET /vehicles, paginado). Se falhar, segue sem eles (tudo aparece como carro). */
 async function fleetDetails(base, key) {
@@ -81,7 +97,7 @@ export async function fleetStatus() {
       lat: num(loc.latitude), lng: num(loc.longitude),
       at: loc.updated ?? v.event_ts ?? null,
       speed: num(v.speed), ignition: bool(v.ignition), idling: bool(v.idling), bearing: num(v.bearing),
-      addr: loc.position_description ?? '',
+      addr: fixText(loc.position_description),
     };
   });
   const data = { vehicles, fetchedAt: new Date().toISOString() };

@@ -88,6 +88,10 @@ CREATE TABLE IF NOT EXISTS house_files(
   id INTEGER PRIMARY KEY, house_id INTEGER NOT NULL REFERENCES houses(id), kind TEXT NOT NULL DEFAULT 'contrato',
   name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, at TEXT NOT NULL, user_id INTEGER, user_name TEXT);
 CREATE INDEX IF NOT EXISTS house_files_house ON house_files(house_id);
+-- Cartrack: cópia local dos abastecimentos detetados pela centralina (a API só dá 1 dia por pedido e é lenta)
+CREATE TABLE IF NOT EXISTS fleet_fills(plate TEXT NOT NULL, at TEXT NOT NULL, litres REAL NOT NULL, odometer REAL, accurate INTEGER NOT NULL DEFAULT 1, vehicle_id INTEGER, PRIMARY KEY(plate, at));
+CREATE INDEX IF NOT EXISTS fleet_fills_at ON fleet_fills(at);
+CREATE TABLE IF NOT EXISTS fleet_days(day TEXT PRIMARY KEY, synced_at TEXT NOT NULL);
 `;
 
 /** Património (bens nos alojamentos), investimentos (obras) e carências de renda. */
