@@ -317,11 +317,11 @@ function form(s) {
           h('div', { class: 'vpt' }, h('b', i.title), i.priority === 'urgente' ? C.chip('bad', 'Urgente') : null),
           h('div', { class: 'muted small' }, t.from(SRC_L[st.lang][i.source], dateLabel(i.occurred_on))), i.details && i.details !== i.title ? h('div', { class: 'small' }, i.details) : null,
           photoStrip(i.photos),
-          tg(p.resolved, [[true, t.res, 'yes'], [false, t.notRes, 'no']], (v) => { p.resolved = v; draw(); }), obs,
+          tg(p.resolved, [[true, t.res, 'yes'], [false, t.notRes, 'no']], (v) => { p.resolved = v; autoGeneral(); draw(); }), obs,
           photoPicker(photosOf(`pend:${i.id}`), { label: t.photo, canAdd: () => photoCount() < MAX_PHOTOS }));
       })) : null;
     const keyRows = st.keys.map((k, n) => {
-      const inp = (f, attrs) => h('input', { ...attrs, value: k[f], oninput: (e) => { k[f] = e.target.value; ck.textContent = done(); } });
+      const inp = (f, attrs) => h('input', { ...attrs, value: k[f], oninput: (e) => { k[f] = e.target.value; ck.textContent = done(); autoGeneral(); } });
       const done = () => (k.expected === '' || k.found === '' ? '—' : Number(k.found) >= Number(k.expected) ? `✓ ${t.yes}` : `✕ ${t.no}`);
       const ck = h('span', { class: 'vck' }, done());
       return h('div', { class: 'vkey' }, inp('place', { type: 'text', maxlength: 60, placeholder: t.place, 'aria-label': t.place }),
@@ -329,7 +329,7 @@ function form(s) {
         h('label', { class: 'vnum' }, h('span', t.found), inp('found', { type: 'number', min: 0, max: 99, inputmode: 'numeric' })),
         h('div', { class: 'vnum' }, h('span', t.complete), ck),
         inp('obs', { type: 'text', maxlength: 200, placeholder: t.obs, class: 'vobs' }),
-        st.keys.length > 1 ? h('button', { type: 'button', class: 'btn ghost sm', 'aria-label': 'Retirar linha', onclick: () => { st.keys.splice(n, 1); draw(); } }, '✕') : null);
+        st.keys.length > 1 ? h('button', { type: 'button', class: 'btn ghost sm', 'aria-label': 'Retirar linha', onclick: () => { st.keys.splice(n, 1); autoGeneral(); draw(); } }, '✕') : null);
     });
     const sections = CHECK_SECTIONS.map((sec) => h('section', { class: 'panel vsec' }, h('h2', L ? sec.es : sec.pt),
       sec.items.map(([key, pt, es, optional]) => {
@@ -345,8 +345,8 @@ function form(s) {
       h('input', { type: 'text', maxlength: 120, placeholder: t.probR, value: p.reported, oninput: (e) => { p.reported = e.target.value; } }),
       photoPicker(photosOf(`prob:${n}`), { label: t.photo, canAdd: () => photoCount() < MAX_PHOTOS }))),
       h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { st.problems.push({ text: '', reported: '' }); draw(); } }, t.addRow));
-    const gen = h('section', { class: 'panel vsec' }, h('h2', t.general),
-      h('div', { class: 'vgen' }, Object.entries(GENERAL).map(([k, l]) => h('button', { type: 'button', class: `g-${k}`, 'aria-pressed': String(st.general === k), onclick: () => { st.general = k; draw(); } }, l[L]))),
+    drawGen();
+    const gen = h('section', { class: 'panel vsec' }, h('h2', t.general), genHelp, genBox,
       h('h2', { class: 'vsign' }, t.sign), pad2, h('div', { class: 'mbtns' }, h('button', { type: 'button', class: 'btn sm', onclick: () => pad2.clearSign() }, t.clear)),
       h('label', { class: 'f' }, t.recv, recv), msg, signHelp, sendBtn);
     root.replaceChildren(
@@ -362,11 +362,24 @@ function form(s) {
       sections, probs, gen);
     syncSend();
   };
+  /** Há algum problema? «Mal», chaves em falta, pendência «ainda não» ou problema escrito (a mesma regra do servidor). */
+  const hasProblem = () => Object.values(st.items).some((v) => v.st === 'mal') || st.problems.some((p) => p.text.trim())
+    || st.keys.some((k) => k.expected !== '' && k.found !== '' && Number(k.found) < Number(k.expected)) || Object.values(st.pending).some((p) => p.resolved === false);
+  const allAnswered = () => CHECK_ITEMS.every((i) => st.items[i.key]?.st) && s.open.every((i) => typeof st.pending[i.id]?.resolved === 'boolean');
+  /** Estado geral automático: sem problemas e tudo respondido → «Tudo bem»; com problemas → «a reparar» (ou «urgente», se o supervisor o escolher). */
   const autoGeneral = () => {
-    const bad = Object.values(st.items).some((v) => v.st === 'mal') || st.problems.some((p) => p.text.trim());
-    if (!bad && st.general !== 'ok' && Object.keys(st.items).length === CHECK_ITEMS.length && Object.values(st.items).every((v) => v.st)) st.general = 'ok';
-    if (bad && st.general === 'ok') st.general = null;
+    if (hasProblem()) { if (st.general !== 'urgente') st.general = 'reparar'; }
+    else st.general = allAnswered() ? 'ok' : null;
+    drawGen();
   };
+  const genBox = h('div', { class: 'vgen' }), genHelp = h('div', { class: 'help' });
+  function drawGen() {
+    const L = st.lang === 'pt' ? 0 : 1, bad = hasProblem();
+    genBox.replaceChildren(...Object.entries(GENERAL).map(([k, l]) => h('button', { type: 'button', class: `g-${k}`, 'aria-pressed': String(st.general === k),
+      disabled: bad ? k === 'ok' : true, onclick: () => { st.general = k; drawGen(); } }, l[L])));
+    genHelp.textContent = bad ? (L ? 'Hay problemas marcados: elija si es urgente de seguridad.' : 'Há problemas marcados: indique se é urgente de segurança.')
+      : st.general === 'ok' ? (L ? 'Todo marcado como bien.' : 'Tudo marcado como bem.') : (L ? 'Se marca solo al responder todos los puntos.' : 'Marca-se sozinho quando responder a todos os pontos.');
+  }
   sendBtn.addEventListener('click', async () => {
     const t = TXT[st.lang];
     if (!st.signed) return;

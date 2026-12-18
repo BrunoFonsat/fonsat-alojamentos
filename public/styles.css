@@ -689,3 +689,5 @@ canvas.msign{display:block;width:100%;max-width:600px;aspect-ratio:3/1;border:1p
 .menu-pop .mtclear{justify-content:center;color:var(--acc);font-weight:600}
 @media (max-width:900px){.mtbar{flex-wrap:wrap}}
 .mhdel{margin-bottom:8px}.mhdel .seg{width:100%}
+.vgen button[disabled]{opacity:.45;cursor:not-allowed}
+.vgen button[disabled][aria-pressed=true]{opacity:1;cursor:default}
