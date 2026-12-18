@@ -1272,7 +1272,7 @@ function viewMap() {
   // ao entrar no mapa: tudo ligado (viaturas, alojamentos e postos); o botão «Viaturas» do Painel abre só as viaturas
   if (lastRoute !== 'mapa') {
     const onlyV = mem.mapOnly === 'v';
-    Object.assign(mem, { fleetOn: true, housesOn: !onlyV, postosOn: !onlyV, mapOnly: '' }); remember();
+    Object.assign(mem, { fleetOn: true, housesOn: !onlyV, postosOn: !onlyV, mapOnly: '', mapOpen: {} }); remember();
   }
   const del = seesAll() ? mem.mapDel : user.delegation;
   const scope = D.houses.filter((x) => !del || x.delegation === del);
@@ -1311,8 +1311,16 @@ function viewMap() {
   const tabs = seesAll() ? seg([['', 'Todas', null], ...D.delegations.map(([k, l]) => [k, l, null])], mem.mapDel, (v) => { mem.mapDel = v; remember(); render(); }, 'mtabs') : null;
   const regionSel = regions.length > 1 ? sel('mapRegion', [['', 'Todas as regiões'], ...regions.map((r) => [r, r])], 'Região') : null;
   const clearBtn = h('button', { class: 'btn ghost sm mclear', disabled: !filtersOn, onclick: clearAll }, '✕ Limpar filtros');
-  const card = (cls, ic, title, n, toggle, ...body) => h('section', { class: `mcard ${cls}` },
-    h('div', { class: 'mch' }, h('span', { class: 'mci' }, icon(ic)), h('b', title), n, toggle), ...body);
+  // cartões recolhidos por omissão (só a linha com o interruptor); a setinha abre os filtros de cada um
+  const card = (cls, ic, title, n, toggle, ...body) => {
+    const open = !!mem.mapOpen?.[cls];
+    const box = h('div', { class: 'mcb', hidden: !open }, ...body);
+    const sec = h('section', { class: `mcard ${cls}${open ? ' open' : ''}` });
+    const flip = () => { const o = box.hidden; box.hidden = !o; sec.classList.toggle('open', o); arrow.setAttribute('aria-expanded', String(o)); mem.mapOpen = { ...mem.mapOpen, [cls]: o }; remember(); };
+    const arrow = h('button', { type: 'button', class: 'mcx', 'aria-expanded': String(open), 'aria-label': `Filtros de ${title}`, title: 'Mostrar ou esconder os filtros', onclick: flip }, '▾');
+    sec.append(h('div', { class: 'mch' }, arrow, h('span', { class: 'mci' }, icon(ic)), h('b', { class: 'mct', onclick: flip }, title), n, toggle), box);
+    return sec;
+  };
   const cardV = fleetOk ? card('mc-v', 'truck', 'Viaturas', nV, togV, h('div', { class: 'mcf' }, h('div', { class: 'fleetsearch' }, vq, vres), vst), vInfo) : null;
   const cardH = card('mc-h', 'home', 'Alojamentos', nH, togH, h('div', { class: 'mcf' }, hq,
     sel('mapState', [['ativas', 'Ativos'], ['inativas', 'Inativos'], ['todas', 'Ativos e inativos']], 'Estado'), sel('mapOcc', MAP_OCC, 'Ocupação')));
@@ -2056,6 +2064,7 @@ function fvFronteiras(pane, V, from, to) {
       // mapa: rota verdadeira de cada viagem (pontos GPS da Cartrack, copiados uma vez e guardados); vermelho = fora de PT/ES
       requestAnimationFrame(() => {
         if (!mapEl.isConnected) return;
+        seaFilter(); mapEl.classList.add('soft'); // mesmas cores do Mapa operacional
         const m = makeMap(mapEl, [40.3, -4], 5), bounds = [];
         const note = h('div', { class: 'fxmapnote small' });
         mapEl.append(note);

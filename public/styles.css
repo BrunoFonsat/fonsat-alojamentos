@@ -539,8 +539,8 @@ tr.fxbadrow td{background:var(--bad-soft)}
 
 /* ---------- Mapa operacional ---------- */
 /* mapa claro e suave nos dois temas: cores lavadas, sem inverter no tema escuro; #mapsea deixa o mar num azul claro */
-.map.soft .leaflet-tile-pane,:root[data-theme=dark] .map.soft .leaflet-tile-pane{filter:saturate(.6) brightness(1.04) contrast(.9) url(#mapsea)}
-.map.soft.leaflet-container{background:#a8dcf5}
+.leaflet-container.soft .leaflet-tile-pane,:root[data-theme=dark] .leaflet-container.soft .leaflet-tile-pane{filter:saturate(.6) brightness(1.04) contrast(.9) url(#mapsea)}
+.leaflet-container.soft{background:#a8dcf5}
 .mapop{display:flex;flex-direction:column;gap:14px}
 .mhead{margin-bottom:0}.mtitle{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.mtitle h1{margin:0}
 .mlive{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-size:12.5px;font-weight:700;white-space:nowrap}
@@ -577,3 +577,12 @@ tr.fxbadrow td{background:var(--bad-soft)}
 .mfilters select{width:auto;flex:0 1 240px}
 .mcf>select{width:auto;flex:0 0 auto}
 .mapop .map{height:calc(100vh - 150px)}
+/* cartões do mapa: mais baixos, recolhidos com setinha */
+.mcards{align-items:start}
+.mcard{padding:8px 12px;gap:8px;border-radius:12px}
+.mci{width:26px;height:26px;border-radius:8px}.mci .i{width:15px;height:15px}
+.mch b{font-size:14.5px}.mct{cursor:pointer}
+.mcx{border:0;background:none;color:var(--mut);cursor:pointer;font-size:14px;width:22px;height:22px;display:grid;place-items:center;border-radius:6px;padding:0;transform:rotate(-90deg);transition:transform .15s}
+.mcx:hover{background:var(--panel-2);color:var(--ink)}.mcard.open .mcx{transform:none}
+.mcb{display:flex;flex-direction:column;gap:8px}.mcb[hidden]{display:none}
+.mcb input,.mcb select{min-height:34px;padding:6px 10px}
