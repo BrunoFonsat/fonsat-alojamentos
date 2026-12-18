@@ -586,3 +586,10 @@ tr.fxbadrow td{background:var(--bad-soft)}
 .mcx:hover{background:var(--panel-2);color:var(--ink)}.mcard.open .mcx{transform:none}
 .mcb{display:flex;flex-direction:column;gap:8px}.mcb[hidden]{display:none}
 .mcb input,.mcb select{min-height:34px;padding:6px 10px}
+/* aviso discreto de informação em falta (barra de topo do rastreio) */
+.fvmiss:empty{display:none}
+.fvmissd>summary.fvmissb{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:600;color:var(--warn);background:var(--warn-soft);border:1px solid color-mix(in srgb, var(--warn) 35%, transparent);white-space:nowrap}
+.fvmissd>summary::-webkit-details-marker{display:none}
+.fvmissd>summary .i{width:14px;height:14px}
+.fvmissp{width:320px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;right:0;left:auto}
+.fvmissp p{margin:0;color:var(--mut);line-height:1.45}.fvmissa{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}

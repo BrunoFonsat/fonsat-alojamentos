@@ -1515,21 +1515,30 @@ function fvAlertCounts(d, k, f) {
 /** Aviso no topo do rastreio: meses do período escolhido sem extrato de combustível (Cepsa/Moeve) importado. */
 function fvMissing() {
   const box = document.querySelector('.fvmiss'); if (!box) return;
-  const f = fuNow(); if (!f?.stmtMonths) { box.replaceChildren(); return; }
+  const f = fuNow(); if (!f?.stmtMonths) { box.replaceChildren(); box.dataset.sig = ''; return; }
   const { from, to } = fvRange(), last = new Date(+to - 1);
   const months = [];
   for (let d = new Date(from.getFullYear(), from.getMonth(), 1); d <= last; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   const have = new Map(f.stmtMonths.map((x) => [x.m, x]));
   const label = (m) => { const [y, mm] = m.split('-').map(Number); return `${MONTHS_PT[mm - 1]} de ${y}`; };
   const miss = months.filter((m) => !have.has(m));
+  const sig = `${miss.join(',')}|${f.lastStatement?.month ?? ''}`;
+  if (box.dataset.sig === sig && box.firstChild) return; // igual: não fecha o aviso que está aberto
+  box.dataset.sig = sig;
   const out = [];
   if (miss.length) {
     const ls = f.lastStatement, lsM = ls?.month;
-    const txt = miss.length === 1 ? `Falta informação de ${label(miss[0])}: o extrato de combustível Cepsa/Moeve deste mês ainda não foi importado, por isso não há dados de combustível (litros, €, conferência com a Cartrack) de ${label(miss[0])}.`
-      : `Falta informação de ${miss.length} meses (${miss.map(label).join(', ')}): os extratos de combustível Cepsa/Moeve não foram importados, por isso os dados de combustível do período estão incompletos.`;
-    out.push(alert('warn', h('span', txt, ' ',
-      h('button', { class: 'btn sm', type: 'button', onclick: () => document.querySelector('.fv input[type=file]')?.click() }, icon('upload'), ' Importar extrato'),
-      lsM && !months.includes(lsM) ? [' ', h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { const t = new Date(+new Date(ls.to) - 864e5); mem.fvDays = 'p'; mem.fvFrom = ls.from.slice(0, 10); mem.fvTo = isoDay(t); remember(); render(); } }, `Ver ${label(lsM)} (último extrato)`)] : null)));
+    const short = miss.length === 1 ? `Falta extrato de ${MONTHS_PT[Number(miss[0].slice(5)) - 1]}` : `Faltam ${miss.length} extratos`;
+    const d = h('details', { class: 'menu fvmissd' },
+      h('summary', { class: 'fvmissb', title: 'Informação em falta — clique para ver' }, icon('alert'), h('span', short)),
+      h('div', { class: 'menu-pop fvmissp', role: 'dialog', 'aria-label': 'Informação em falta' },
+        h('b', 'Informação em falta'),
+        h('p', miss.length === 1 ? `O extrato de combustível Cepsa/Moeve de ${label(miss[0])} ainda não foi importado. Sem ele não há litros, € nem conferência com a Cartrack deste mês.`
+          : `Os extratos de combustível Cepsa/Moeve destes meses não foram importados: ${miss.map(label).join(', ')}. Os dados de combustível do período estão incompletos.`),
+        h('div', { class: 'fvmissa' },
+          h('button', { class: 'btn sm', type: 'button', onclick: () => { d.open = false; document.querySelector('.fv input[type=file]')?.click(); } }, icon('upload'), ' Importar extrato'),
+          lsM && !months.includes(lsM) ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { const t = new Date(+new Date(ls.to) - 864e5); mem.fvDays = 'p'; mem.fvFrom = ls.from.slice(0, 10); mem.fvTo = isoDay(t); remember(); render(); } }, `Ver ${label(lsM)}`) : null)));
+    out.push(d);
   }
   box.replaceChildren(...out);
 }
@@ -1625,8 +1634,7 @@ function viewFleetPage(sec) {
   const page = h('div', { class: 'fv' },
     h('div', { class: 'fvtop' },
       h('a', { class: 'btn sm ghost fvback', href: '#/' }, icon('back'), ' Alojamentos'),
-      h('h1', title), h('span', { class: 'fvgrow' }), stamp, periodMenu, more, file),
-    h('div', { class: 'fvmiss', 'aria-live': 'polite' }),
+      h('h1', title), h('span', { class: 'fvgrow' }), stamp, h('span', { class: 'fvmiss', 'aria-live': 'polite' }), periodMenu, more, file),
     body);
 
   // stale: dados guardados no navegador (mostrados logo); a resposta nova substitui-os quando chegar
