@@ -150,17 +150,24 @@ export function viewMaint() {
 /** Escolher alojamento escrevendo o nome (lista filtrada). */
 function housePicker(onpick, { placeholder = 'Escreva o nome do alojamento…' } = {}) {
   const all = C.D().houses.filter((x) => x.active !== 0 && C.canEditH(x)).sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
-  const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const input = h('input', { type: 'search', placeholder, 'aria-label': 'Alojamento', autocomplete: 'off' });
   const ul = h('ul', { class: 'mhouses' });
+  // filtro por delegação (só para quem tem alojamentos de mais de uma); a escolha fica memorizada
+  const dels = C.D().delegations.filter(([k]) => all.some((x) => x.delegation === k));
+  if (!dels.some(([k]) => k === C.mem.mtPickDel)) C.mem.mtPickDel = '';
+  const segBox = h('div', { class: 'mhdel' });
+  const drawSeg = () => segBox.replaceChildren(C.seg([['', 'Todas'], ...dels], C.mem.mtPickDel, (v) => { C.mem.mtPickDel = v; C.remember(); drawSeg(); draw(); input.focus(); }, 'full'));
   const draw = () => {
-    const q = norm(input.value);
-    const L = all.filter((x) => !q || norm(`${x.name} ${x.region} ${x.address} ${x.code}`).includes(q)).slice(0, 30);
+    const q = norm(input.value), d = C.mem.mtPickDel;
+    const L = all.filter((x) => (!d || x.delegation === d) && (!q || norm(`${x.name} ${x.region} ${x.address} ${x.code}`).includes(q))).slice(0, 60);
     ul.replaceChildren(...(L.length ? L.map((x) => h('li', h('button', { type: 'button', onclick: () => onpick(x) }, h('b', x.name), h('span', { class: 'muted small' }, [x.region, C.delLabel(x.delegation)].filter(Boolean).join(' · ')))))
-      : [h('li', { class: 'muted' }, 'Nenhum alojamento com esse nome.')]));
+      : [h('li', { class: 'muted' }, q ? 'Nenhum alojamento com esse nome.' : 'Nenhum alojamento nesta delegação.')]));
   };
-  input.addEventListener('input', draw); draw();
-  return { el: h('div', { class: 'mhpick' }, input, ul), input };
+  input.addEventListener('input', draw);
+  if (dels.length > 1) drawSeg();
+  draw();
+  return { el: h('div', { class: 'mhpick' }, dels.length > 1 ? segBox : null, input, ul), input };
 }
 
 function newIssueDialog(done) {

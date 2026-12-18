@@ -688,3 +688,4 @@ canvas.msign{display:block;width:100%;max-width:600px;aspect-ratio:3/1;border:1p
 .menu-pop.mtpop{min-width:250px;padding:12px;gap:10px}.mtpop select{width:100%}
 .menu-pop .mtclear{justify-content:center;color:var(--acc);font-weight:600}
 @media (max-width:900px){.mtbar{flex-wrap:wrap}}
+.mhdel{margin-bottom:8px}.mhdel .seg{width:100%}
