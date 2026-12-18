@@ -2626,34 +2626,123 @@ function fuelBody(d, reload, openRoute) {
     h('button', { class: 'btn sm ghost', type: 'button', 'aria-label': 'Apagar esta associação', onclick: async () => { if (confirm(`Apagar a associação de ${cardName(c.label)} desde ${dateLabel(l.since)}?`)) { await api('POST', '/api/frota/combustivel/cartao/apagar', { id: l.id }); reload(); } } }, '✕')))) : null);
 
   if (mem.fuTab === 'alertas') {
-    // secções recolhidas por motivo (abrem ao clicar), colunas alinhadas como em Alertas
-    const fuSec = (title, n, sub, ...body) => h('details', { class: 'panel fold fvalert fvsec' }, h('summary', h('b', title), h('span', { class: 'fvcol-n' }, chip(n ? 'bad' : '', String(n))), h('span', { class: 'small muted fvcol-sub' }, sub)), ...body);
+    const P = d.params;
+    // ℹ: o que pode significar cada alerta, o que verificar e de onde vem o valor em € (sempre do extrato; «≈» = estimativa pelo preço por litro do próprio talão)
+    const INFO = {
+      escritorio: { what: 'O controlo de frota do escritório tem o cartão numa viatura diferente da que a app usa.',
+        causes: ['Folha do escritório desatualizada: o cartão mudou de viatura e a folha não foi corrigida.', 'Associação errada na app (feita à mão ou por uma sugestão aceite).', 'Erro de escrita na matrícula da folha.', 'Cartão partilhado entre viaturas sem registo das datas de troca.', 'Cartão a ser usado numa viatura diferente sem conhecimento do escritório.'],
+        check: ['Ver com que viatura batem os abastecimentos (a coluna «A app diz» vem da associação ou da Cartrack).', 'Confirmar com quem tem o cartão e corrigir na origem: a associação na app ou a folha do escritório.'],
+        value: 'Valor pago com o cartão no período, tal como vem no extrato. Não é perda: é o valor que pode estar atribuído à viatura errada.' },
+      centralina: { what: `A Cartrack detetou menos de ${P.sensorPct ?? 30}% dos abastecimentos pagos com o cartão desta viatura. Por isso estes abastecimentos não geram «pago sem abastecimento».`,
+        causes: ['Sensor de combustível avariado ou mal calibrado.', 'Centralina desligada ou sem alimentação (avaria, oficina ou desligada à mão).', 'Viatura sem sonda de combustível instalada ou sem esse serviço ativo na Cartrack.', 'O cartão está a abastecer outra viatura: a centralina funciona, mas esta viatura não foi abastecida.'],
+        check: ['Abrir a «Rota» nos dias dos abastecimentos: se a viatura andou normalmente, a centralina está ligada.', 'Pedir à Cartrack que verifique o sensor de combustível.', 'Se a Cartrack confirmar que o sensor funciona, rever onde o cartão está a ser usado.'],
+        value: 'Valor pago com o cartão desta viatura no período. Enquanto o sensor não for verificado, não se sabe quanto deste combustível entrou de facto na viatura.' },
+      sem_abastecimento: { what: `O extrato diz que se pagou combustível com o cartão, mas a centralina Cartrack da viatura associada não registou nenhum abastecimento até ${P.matchH} h antes ou depois.`,
+        causes: ['Cartão associado à viatura errada (na app ou na folha do escritório): o abastecimento foi feito noutra viatura.', 'Cartão trocado de viatura sem se registar a data da troca.', 'A viatura abastecida não tem rastreio Cartrack (carro de funcionário, alugado ou viatura nova ainda sem centralina).', 'Centralina avariada, desligada ou sem sinal nesse dia, ou abastecimento parcial que o sensor não apanhou.', 'Informação incorreta do escritório sobre a viatura que tem o cartão.', 'Abastecimento de bidão, gerador ou máquina de obra (se for prática autorizada).', 'Uso indevido do cartão, ou cartão perdido ou roubado: só se considera depois de excluir as causas anteriores.'],
+        check: ['Abrir a «Rota» nesse dia: a viatura passou pelo posto à hora do pagamento?', 'Ver o ℹ da linha: mostra se outra viatura registou um abastecimento parecido à mesma hora, ou se esta registou um fora da janela.', 'Confirmar a associação do cartão nessa data (separador «Cartões de combustível») e o controlo do escritório.', 'Perguntar ao responsável da equipa ou ao condutor habitual.'],
+        value: 'Valor pago de cada abastecimento, tal como vem no extrato (exato). É o valor por justificar enquanto não se confirmar onde entrou o combustível.' },
+      litros_a_mais: { what: `Pagaram-se mais litros do que a centralina viu entrar no depósito (mais de ${P.overPct}% e mais de ${P.overMinL} L acima do detetado).`,
+        causes: ['Sensor de combustível descalibrado: a diferença repete-se em quase todos os abastecimentos desta viatura.', 'Parte do combustível foi para um bidão, máquina ou outra viatura na mesma ida ao posto.', 'Duas operações do mesmo cartão em menos de 30 min contam como um só abastecimento.', 'Uso indevido: combustível pago que não entrou nesta viatura.'],
+        check: ['Comparar com os outros abastecimentos da mesma viatura: se a diferença é sempre parecida, é calibração.', 'Ver o talão e perguntar se houve bidão ou segunda viatura.', 'Se o padrão se repetir, pedir à Cartrack a verificação do sensor.'],
+        value: 'Estimativa (≈): litros acima do detetado × preço por litro do próprio talão (valor pago ÷ litros pagos, sem AdBlue).' },
+      acima_deposito: { what: 'Pagaram-se mais litros do que o depósito da viatura leva (mais de 5% acima da capacidade indicada pela Cartrack).',
+        causes: ['Capacidade do depósito errada na Cartrack (confirmar no livrete ou no manual).', 'Duas viaturas, ou viatura e bidão, abastecidas com o mesmo cartão na mesma ida ao posto.', 'Duas operações do mesmo cartão em menos de 30 min contam como um só abastecimento.', 'Uso indevido: parte do combustível não entrou nesta viatura.'],
+        check: ['Confirmar a capacidade do depósito da viatura.', 'Ver o talão e a «Rota» nesse dia.'],
+        value: 'Estimativa (≈): litros acima da capacidade do depósito × preço por litro do próprio talão.' },
+      combustivel_errado: { what: 'Pagou-se um produto diferente do habitual da viatura (gasóleo em vez de gasolina, ou o contrário).',
+        causes: ['Combustível da viatura mal configurado, ou aprendido pelos extratos com poucos dados (confirmar em «Configurações da frota»).', 'Cartão usado noutra viatura, com outro combustível.', 'Abastecimento para máquina, gerador ou bidão a gasolina.', 'Engano no posto, que pode avariar o motor: confirmar com o condutor e, se for o caso, falar com a oficina.', 'Uso indevido: combustível para uma viatura particular.'],
+        check: ['Confirmar o combustível da viatura em «Configurações da frota».', 'Ver o talão e perguntar ao condutor.'],
+        value: 'Valor pago no abastecimento, tal como vem no extrato. Não é necessariamente perda: é o valor a confirmar.' },
+    };
+    const NOTE = 'Um alerta é uma diferença entre fontes de informação, não uma prova do que aconteceu. Excluir primeiro as causas mais simples e confirmar com o responsável antes de tirar conclusões.';
+    const infoBody = (i) => [h('p', i.what), h('b', 'Pode significar'), h('ul', i.causes.map((x) => h('li', x))), h('b', 'O que verificar'), h('ul', i.check.map((x) => h('li', x))),
+      h('p', h('b', 'Valor em €: '), i.value), h('p', { class: 'small muted' }, NOTE)];
+    const iBtn = (label, box, onOpen) => { const b = h('button', { type: 'button', class: 'fuibtn', title: 'O que pode significar', 'aria-label': `O que pode significar: ${label}`, 'aria-expanded': 'false',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); box.hidden = !box.hidden; b.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) onOpen?.(); } }, 'ℹ'); return b; };
+    // secções recolhidas por motivo (abrem ao clicar), colunas alinhadas como em Alertas; ℹ no título abre a explicação; € = valor em risco ou envolvido
+    const fuSec = (o, ...body) => {
+      const box = h('div', { class: 'fuinfo', role: 'note', hidden: true }, infoBody(o.info));
+      const det = h('details', { class: 'panel fold fvalert fvsec fusec' });
+      det.append(h('summary', h('span', { class: 'fusec-t' }, h('b', o.title), ' ', iBtn(o.title, box, () => { det.open = true; })), h('span', { class: 'fvcol-n' }, chip(o.n ? 'bad' : '', String(o.n))),
+        h('span', { class: 'fvcol-eur small' }, o.eur), h('span', { class: 'small muted fvcol-sub' }, o.sub)), box, ...body.filter(Boolean));
+      return det;
+    };
+    const eurTag = (word, v, approx) => (v == null ? null : [h('span', { class: 'muted' }, `${word} `), h('b', `${approx ? '≈ ' : ''}${eur(v, 0)}`)]);
+    const sumEur = (l, f) => l.reduce((s, x) => s + (f(x) ?? 0), 0);
+    // linha com ℹ: a linha seguinte (escondida) tem as pistas desse caso concreto
+    const withInfo = (cols, tr, lines) => {
+      const more = h('tr', { class: 'fuinfo-row', hidden: true }, h('td', { colspan: cols }, h('ul', lines.filter(Boolean).map((x) => h('li', x))), h('p', { class: 'small muted' }, NOTE)));
+      tr.lastChild.prepend(iBtn('este alerta', more), ' ');
+      return [tr, more];
+    };
+
     const om = d.officeMismatch ?? [];
     if (om.length) {
       const firstAt = (l) => R.filter((r) => r.label === l).map((r) => r.at.slice(0, 10)).sort()[0] ?? isoDay(new Date());
       const typeFor = (o) => (o.section === 'particulares' ? 'funcionario' : d.fleet.some((v) => v.plate.replace(/[^A-Z0-9]/gi, '') === o.plate.replace(/[^A-Z0-9]/gi, '')) ? 'frota' : 'alugado');
-      add(fuSec('Não coincide com o escritório', om.length, 'cartões com viatura diferente da folha do escritório',
+      const paid = (x) => R.filter((r) => r.label === x.label).reduce((s, r) => s + r.amount, 0);
+      add(fuSec({ title: 'Não coincide com o escritório', n: om.length, sub: 'cartões com viatura diferente da folha do escritório', eur: eurTag('envolve', sumEur(om, paid)), info: INFO.escritorio },
         h('p', { class: 'muted small' }, `Cartões em que a viatura na app é diferente da que o escritório indica no controlo de frota${d.office ? ` (folha «${d.office.sheet}», importada em ${dateLabel(d.office.at.slice(0, 10))})` : ''}. Confirme qual está certa: associe como o escritório ou corrija a folha e volte a importar.`),
-        table(['Cartão', 'Escritório diz', 'A app diz', { t: 'Abastec.', n: true }, ''], om.map((x) => h('tr', h('td', h('b', cardName(x.label))),
+        h('div', { class: 'futbl' }, table(['Cartão', 'Escritório diz', 'A app diz', { t: 'Abastec.', n: true }, { t: '€ pago', n: true }, ''], om.flatMap((x) => withInfo(6, h('tr', h('td', h('b', cardName(x.label))),
           h('td', h('b', x.office.plate), h('div', { class: 'muted small' }, [x.office.brand, x.office.model].filter(Boolean).join(' '))),
-          td(x.app.source === 'varias' ? 'o escritório tem o cartão em várias viaturas' : `${x.app.plate} (${x.app.source === 'associado' ? 'associado' : x.app.source === 'cartao' ? 'matrícula do cartão' : 'sugestão'})`), td(String(x.n), true),
-          h('td', x.app.source === 'varias' ? null : h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.target.disabled = true; try { await api('POST', '/api/frota/combustivel/cartao', { label: x.label, type: typeFor(x.office), plate: x.office.plate, since: firstAt(x.label) }); reload(); } catch (err) { e.target.disabled = false; e.target.textContent = err.message; } } }, `Associar a ${x.office.plate}`)))))));
+          td(x.app.source === 'varias' ? 'o escritório tem o cartão em várias viaturas' : `${x.app.plate} (${x.app.source === 'associado' ? 'associado' : x.app.source === 'cartao' ? 'matrícula do cartão' : 'sugestão'})`), td(String(x.n), true), td(eur(paid(x)), true),
+          h('td', x.app.source === 'varias' ? null : h('button', { class: 'btn sm', type: 'button', onclick: async (e) => { e.target.disabled = true; try { await api('POST', '/api/frota/combustivel/cartao', { label: x.label, type: typeFor(x.office), plate: x.office.plate, since: firstAt(x.label) }); reload(); } catch (err) { e.target.disabled = false; e.target.textContent = err.message; } } }, `Associar a ${x.office.plate}`))),
+          [`O escritório tem o cartão ${cardName(x.label)} na viatura ${x.office.plate}; a app usa ${x.app.source === 'varias' ? 'várias viaturas' : x.app.plate} (${x.app.source === 'associado' ? 'associação registada na app' : x.app.source === 'cartao' ? 'a matrícula do próprio cartão' : 'sugestão pelos abastecimentos detetados pela Cartrack'}).`,
+            `${x.n} abastecimento${x.n === 1 ? '' : 's'} no período, ${eur(paid(x))} pagos (extrato).`,
+            x.app.source === 'sugestao' ? 'A sugestão da app vem de abastecimentos da Cartrack à mesma hora com litros parecidos: é um bom indício de onde o cartão está a ser usado.' : null]))))));
     }
-    if (sensors.length) add(fuSec('Centralina não deteta', sensors.length, 'viaturas em que o sensor quase não deteta abastecimentos',
-      h('p', { class: 'muted small' }, 'Nestas viaturas a Cartrack detetou menos de 30% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).'),
-      table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: 'Detetados pela Cartrack', n: true }], sensors.map((s) => h('tr',
-        h('td', h('b', s.plate), s.model ? h('div', { class: 'muted small' }, s.model) : null), td(s.card, true), td(num(s.cardL, 0), true), h('td', { class: 'n' }, chip('warn', String(s.detected))))))));
-    const alertTable = (list) => h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, 'Motivo', ''], list.map((r) => h('tr',
+    if (sensors.length) add(fuSec({ title: 'Centralina não deteta', n: sensors.length, sub: 'viaturas em que o sensor quase não deteta abastecimentos', eur: eurTag('envolve', sumEur(sensors, (s) => s.cardEur)), info: INFO.centralina },
+      h('p', { class: 'muted small' }, `Nestas viaturas a Cartrack detetou menos de ${P.sensorPct ?? 30}% dos abastecimentos pagos com o cartão. Provável sensor de combustível avariado ou mal calibrado: verificar com a Cartrack. Os abastecimentos destas viaturas não geram alertas «pago sem abastecimento» (os outros motivos continuam).`),
+      h('div', { class: 'futbl' }, table(['Viatura', { t: 'Pagos com cartão', n: true }, { t: 'Litros pagos', n: true }, { t: '€ pago', n: true }, { t: 'Detetados pela Cartrack', n: true }, ''], sensors.flatMap((s) => withInfo(6, h('tr',
+        h('td', h('b', s.plate), s.model ? h('div', { class: 'muted small' }, s.model) : null), td(s.card, true), td(num(s.cardL, 0), true), td(eur(s.cardEur), true), h('td', { class: 'n' }, chip('warn', String(s.detected))), h('td')),
+        [`${s.card} abastecimentos pagos com o cartão desta viatura (${num(s.cardL, 0)} L, ${eur(s.cardEur)}); a Cartrack detetou ${s.detected}.`,
+          s.detected === 0 ? 'Nenhum abastecimento detetado no período: mais provável centralina desligada, sem sonda de combustível ou sensor avariado; ou o cartão está noutra viatura.' : 'Alguns abastecimentos foram detetados: a centralina funciona pelo menos em parte; ver se o sensor falha só às vezes (calibração) ou se o cartão anda noutra viatura.']))))));
+
+    // valor de cada alerta por motivo: exato (valor pago) ou ≈ (litros em excesso × preço por litro do talão)
+    const ppl = (r) => (r.litres && r.fuelAmount ? r.fuelAmount / r.litres : null);
+    const RISK = {
+      sem_abastecimento: { word: 'em risco', v: (r) => (r.noAmount && !r.amount ? null : r.amount) },
+      litros_a_mais: { word: 'em risco', approx: true, v: (r) => (ppl(r) == null || r.detected == null ? null : (r.litres - r.detected) * ppl(r)) },
+      acima_deposito: { word: 'em risco', approx: true, v: (r) => (ppl(r) == null || !r.tank ? null : Math.max(0, r.litres - r.tank) * ppl(r)) },
+      combustivel_errado: { word: 'envolve', v: (r) => (r.noAmount && !r.amount ? null : r.amount) },
+    };
+    const cardLink = (r) => { const c = d.cards.find((x) => x.label === r.label), day = r.at.slice(0, 10); let cur = null; for (const l of c?.links ?? []) if (l.since <= day) cur = l; return cur; };
+    const hints = (r, k) => {
+      const p = ppl(r), v = RISK[k].v(r), noAm = r.noAmount ? ' (o extrato não traz o valor de alguma linha deste abastecimento)' : '';
+      if (k === 'sem_abastecimento') {
+        const l = cardLink(r);
+        return [r.noAmount && !r.amount ? 'O extrato não traz o valor deste abastecimento: não entra no total em risco.' : `Valor pago neste abastecimento: ${eur(r.amount)}${noAm}.`,
+          l ? `Cartão ${FU_KIND[r.kind].toLowerCase()} associado a ${l.plate || l.person || d.linkTypes[l.type]} desde ${dateLabel(l.since)}: confirmar que nesse dia estava nesta viatura.` : r.kind === 'matricula' ? 'Cartão com a matrícula desta viatura: se não abasteceu esta, abasteceu outra viatura ou um bidão.' : null,
+          r.other ? `A Cartrack registou ${num(r.other.litres, 1)} L na viatura ${r.other.plate} em ${fleetWhen(new Date(r.other.at))}: o cartão pode ter abastecido essa viatura.` : null,
+          r.near ? `A centralina desta viatura registou ${num(r.near.litres, 1)} L em ${fleetWhen(new Date(r.near.at))}, fora da janela de ${P.matchH} h: pode ser este abastecimento com a hora desfasada.` : null,
+          om.some((x) => x.label === r.label) ? `O escritório tem este cartão noutra viatura (${om.find((x) => x.label === r.label).office.plate}): ver «Não coincide com o escritório».` : null,
+          !r.other && !r.near && !d.fills?.pending ? 'Nenhuma viatura com Cartrack registou um abastecimento parecido à mesma hora: pode ter sido uma viatura sem rastreio, um bidão, uma falha da centralina ou uso fora da frota.' : null];
+      }
+      if (k === 'litros_a_mais') return [`Pagos ${num(r.litres, 1)} L; a centralina detetou ${num(r.detected, 1)} L: ${num(r.litres - r.detected, 1)} L a mais.`,
+        p == null ? `Sem valor no extrato para calcular o preço por litro.${noAm}` : `Preço por litro deste talão: ${num(p, 3)} €/L (${eur(r.fuelAmount)} ÷ ${num(r.litres, 1)} L) → ≈ ${eur(v)} em risco.`];
+      if (k === 'acima_deposito') return [`Pagos ${num(r.litres, 1)} L para um depósito de ${num(r.tank, 0)} L (${Math.round((r.litres / r.tank) * 100)}%): ${num(r.litres - r.tank, 1)} L acima da capacidade.`,
+        p == null ? `Sem valor no extrato para calcular o preço por litro.${noAm}` : `Preço por litro deste talão: ${num(p, 3)} €/L → ≈ ${eur(v)} em risco.`,
+        r.reasons.includes('sem_abastecimento') ? 'Também sem abastecimento detetado na viatura: ver a secção «Pago sem abastecimento».' : null];
+      return [`Produto pago: ${r.products.join(', ')}. Combustível da viatura: ${FU_FUEL[r.habitual]} (${r.habitualSource === 'config' ? 'configurado' : 'pelos extratos, a confirmar'}).`, r.noAmount && !r.amount ? 'O extrato não traz o valor deste abastecimento.' : `Valor pago: ${eur(r.amount)}${noAm}.`];
+    };
+    const alertTable = (list, k) => h('div', { class: 'futbl' }, table(['Data · cartão', 'Viatura', 'Posto · produto', { t: 'Extrato (L)', n: true }, { t: 'Cartrack (L)', n: true }, { t: '€', n: true }, 'Motivo', ''], list.flatMap((r) => {
+      const v = RISK[k].v(r);
+      return withInfo(8, h('tr',
         whenCardCell(r), vehCell(r), fuPlaceCell(r),
         ...litresCells(r),
-        h('td', r.reasons.map((x) => h('div', chip('bad', FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, r.habitualSource === 'config' ? ` a viatura é a ${FU_FUEL[r.habitual]} (configurado)` : ` costuma ser ${FU_FUEL[r.habitual]} (pelos extratos; confirme em «Configurações da frota»)`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
-        h('td', routeBtn(r))))));
+        h('td', { class: 'n' }, v == null ? h('span', { class: 'muted' }, '—') : h('b', `${RISK[k].approx ? '≈ ' : ''}${eur(v)}`), RISK[k].approx && r.amount ? h('div', { class: 'small muted' }, `pago ${eur(r.amount)}`) : null),
+        h('td', r.reasons.map((x) => h('div', { title: FU_REASON[x] ?? x }, chip('bad', SHORT[x] ?? FU_REASON[x] ?? x), x === 'acima_deposito' ? h('span', { class: 'small muted' }, ` depósito ${r.tank} L`) : x === 'combustivel_errado' ? h('span', { class: 'small muted' }, r.habitualSource === 'config' ? ` a viatura é a ${FU_FUEL[r.habitual]} (configurado)` : ` costuma ser ${FU_FUEL[r.habitual]} (pelos extratos; confirme em «Configurações da frota»)`) : x === 'litros_a_mais' ? h('span', { class: 'small muted' }, ` +${num(r.litres - r.detected, 1)} L`) : null))),
+        h('td', routeBtn(r))), hints(r, k));
+    })));
     const vehs = (list) => new Set(list.map((r) => r.plate ?? r.label)).size;
-    const SUB = { sem_abastecimento: `pago com cartão, nada na Cartrack até ${d.params.matchH} h antes ou depois`, litros_a_mais: `mais de ${d.params.overPct}% e de ${d.params.overMinL} L acima do detetado`, acima_deposito: 'mais litros do que o depósito leva', combustivel_errado: 'produto diferente do habitual da viatura' };
+    const SUB = { sem_abastecimento: `pago com cartão, nada na Cartrack até ${P.matchH} h antes ou depois`, litros_a_mais: `mais de ${P.overPct}% e de ${P.overMinL} L acima do detetado`, acima_deposito: 'mais litros do que o depósito leva', combustivel_errado: 'produto diferente do habitual da viatura' };
     const byReason = Object.keys(FU_REASON).map((k) => [k, alerts.filter((r) => r.reasons.includes(k))]).filter(([, l]) => l.length);
     const SHORT = { sem_abastecimento: 'Pago sem abastecimento', litros_a_mais: 'Litros a mais', acima_deposito: 'Acima do depósito', combustivel_errado: 'Combustível diferente' };
-    for (const [k, l] of byReason) add(fuSec(SHORT[k] ?? FU_REASON[k], l.length, `${SUB[k]} · em ${vehs(l)} viatura${vehs(l) === 1 ? '' : 's'}`, alertTable(l)));
-    add(alerts.length ? h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${d.params.matchH} h antes ou depois). «Litros a mais» = mais de ${d.params.overPct}% e mais de ${d.params.overMinL} L acima do detetado. Abaixo de ${d.params.smallL} L a centralina pode não detetar, por isso não é alerta.`) : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
+    for (const [k, l] of byReason) {
+      const miss = l.filter((r) => RISK[k].v(r) == null).length;
+      add(fuSec({ title: SHORT[k] ?? FU_REASON[k], n: l.length, sub: `${SUB[k]} · em ${vehs(l)} viatura${vehs(l) === 1 ? '' : 's'}${miss ? ` · ${miss} sem valor no extrato` : ''}`, eur: eurTag(RISK[k].word, sumEur(l, RISK[k].v), RISK[k].approx), info: INFO[k] }, alertTable(l, k)));
+    }
+    add(alerts.length ? h('p', { class: 'muted small' }, `Abastecimentos do extrato comparados com os detetados pela centralina na mesma viatura (até ${P.matchH} h antes ou depois). «Litros a mais» = mais de ${P.overPct}% e mais de ${P.overMinL} L acima do detetado. Abaixo de ${P.smallL} L a centralina pode não detetar, por isso não é alerta. Valores em € do extrato; «≈» = estimativa pelo preço por litro do próprio talão. Um abastecimento com 2 motivos aparece nas 2 secções.`) : h('p', { class: 'muted' }, 'Sem alertas neste período.'));
   }
   if (mem.fuTab === 'associar') {
     // sugestões fortes: ≥ 3 abastecimentos e ≥ 80% coincidem com a centralina da mesma viatura → associar em lote, com revisão

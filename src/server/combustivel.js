@@ -237,12 +237,15 @@ export async function fuelReport(db, q) {
     const fuelRows = g.rows.filter((x) => fuelOf(x.product) !== 'adblue');
     const litres = Math.round(fuelRows.reduce((s, x) => s + x.litres, 0) * 100) / 100;
     const amount = Math.round(g.rows.reduce((s, x) => s + (x.amount ?? 0), 0) * 100) / 100;
+    // só o combustível (sem AdBlue): base do preço por litro das estimativas em €; noAmount = alguma linha do extrato sem montante
+    const fuelAmount = Math.round(fuelRows.reduce((s, x) => s + (x.amount ?? 0), 0) * 100) / 100;
+    const noAmount = g.rows.some((x) => x.amount == null);
     const types = [...new Set(fuelRows.map((x) => fuelOf(x.product)))];
     // associação explícita prevalece (ex.: cartão com matrícula usado na viatura de um funcionário); sem associação, o cartão com matrícula é do próprio carro
     const link = linkAt(g.label, g.at);
     const plate = link ? (link.plate ? plateKey(link.plate) : null) : kind === 'matricula' ? g.label : null;
     const v = plate ? fleetBy.get(plate) : null;
-    const row = { label: g.label, kind, at: g.at, place: String(g.rows[0].place ?? '').replace(/\s+null$/i, ''), country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount,
+    const row = { label: g.label, kind, at: g.at, place: String(g.rows[0].place ?? '').replace(/\s+null$/i, ''), country: g.rows[0].country, products: [...new Set(g.rows.map((x) => x.product))], litres, amount, fuelAmount, noAmount,
       adblue: Math.round(g.rows.filter((x) => fuelOf(x.product) === 'adblue').reduce((s, x) => s + x.litres, 0) * 100) / 100,
       km: g.rows.find((x) => x.km)?.km ?? null, last4: [...new Set(g.rows.map((x) => x.last4))].join('/'),
       linkType: link?.type ?? (kind === 'matricula' ? 'frota' : null), person: link?.person ?? null, plate: plate && v ? v.plate : plate ? (link?.plate ?? g.label) : null,
@@ -274,7 +277,7 @@ export async function fuelReport(db, q) {
       const ct = (fillsBy.get(k) ?? []).filter((f) => f.at >= fromI && f.at < toI).length;
       if (rs.length < SENSOR_MIN || ct >= rs.length * SENSOR_PCT / 100) continue;
       const v = fleetBy.get(k);
-      sensors.push({ plate: v.plate, model: v.model ?? '', card: rs.length, cardL: Math.round(rs.reduce((x, r) => x + r.litres, 0)), detected: ct });
+      sensors.push({ plate: v.plate, model: v.model ?? '', card: rs.length, cardL: Math.round(rs.reduce((x, r) => x + r.litres, 0)), cardEur: Math.round(rs.reduce((x, r) => x + r.amount, 0) * 100) / 100, detected: ct });
       for (const r of rs) {
         r.reasons = r.reasons.filter((x) => x !== 'sem_abastecimento');
         if (r.status === 'alerta' && !r.reasons.length) r.status = 'sensor';
@@ -282,8 +285,18 @@ export async function fuelReport(db, q) {
     }
   }
 
-  // sugestões para cartões por associar: abastecimento da Cartrack (qualquer viatura) à mesma hora com litros parecidos
   const allFills = fills.map((f) => ({ ...f, t: +new Date(f.at), k: plateKey(f.plate) }));
+  // pistas para «pago sem abastecimento» (botão ℹ de cada alerta), só com o que está nos dados:
+  // near = abastecimento da centralina da mesma viatura até 24 h, fora da janela e não usado noutro; other = outra viatura à mesma hora com litros parecidos
+  for (const r of out.filter((x) => x.reasons.includes('sem_abastecimento'))) {
+    const t = +new Date(r.at), k = plateKey(r.plate);
+    const n = (fillsBy.get(k) ?? []).filter((f) => !f.used && Math.abs(f.t - t) <= DAY).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+    if (n) r.near = { at: n.at, litres: n.litres };
+    const o = allFills.filter((f) => f.k !== k && Math.abs(f.t - t) <= SUGGEST_MIN * 60e3 && Math.abs(f.litres - r.litres) <= Math.max(3, r.litres * SUGGEST_PCT / 100)).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+    if (o) r.other = { plate: fleetBy.get(o.k)?.plate ?? o.plate, at: o.at, litres: o.litres };
+  }
+
+  // sugestões para cartões por associar: abastecimento da Cartrack (qualquer viatura) à mesma hora com litros parecidos
   const votes = new Map();
   for (const r of out.filter((x) => x.status === 'por_associar')) {
     const t = +new Date(r.at);
@@ -306,7 +319,7 @@ export async function fuelReport(db, q) {
   });
   const sum = (f) => Math.round(out.filter(f).reduce((s, r) => s + r.litres, 0) * 10) / 10;
   return {
-    from: fromI, to: toI, params: { matchH: MATCH_H, overPct: OVER_PCT, overMinL: OVER_MIN_L, smallL: SMALL_L },
+    from: fromI, to: toI, params: { matchH: MATCH_H, overPct: OVER_PCT, overMinL: OVER_MIN_L, smallL: SMALL_L, sensorPct: SENSOR_PCT },
     totals: { tx: tx.length, groups: out.length, litres: sum(() => true), amount: Math.round(out.reduce((s, r) => s + r.amount, 0) * 100) / 100,
       ok: out.filter((r) => r.status === 'ok').length, alerts: out.filter((r) => r.status === 'alerta').length, toLink: new Set(out.filter((r) => r.status === 'por_associar').map((r) => r.label)).size,
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },

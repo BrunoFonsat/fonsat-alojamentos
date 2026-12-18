@@ -102,6 +102,11 @@ test('combustível: importar (sem duplicar), conciliar com a Cartrack, alertas, 
     assert.ok(at('17').reasons.includes('acima_deposito') && at('17').reasons.includes('sem_abastecimento'));
     assert.deepEqual(at('19').reasons, ['combustivel_errado']); assert.equal(at('19').litres, 40); assert.equal(at('19').adblue, 2);
     assert.equal(at('20').kind, 'administrativo'); assert.equal(at('20').status, 'por_associar');
+    // € dos alertas (botão ℹ): valor pago do extrato; fuelAmount sem AdBlue (base do preço por litro das estimativas)
+    assert.equal(at('11').amount, 72); assert.equal(at('11').fuelAmount, 72); assert.equal(at('11').noAmount, false);
+    assert.equal(at('19').amount, 67.2); assert.equal(at('19').fuelAmount, 64);
+    assert.equal(at('11').other, undefined); // nenhuma outra viatura abasteceu à mesma hora
+    assert.equal(typeof r.json.params.sensorPct, 'number');
     const s = r.json.suggestions.find((x) => x.label === 'FONSECA01');
     assert.deepEqual({ plate: s.plate, hits: s.hits, of: s.of, since: s.since }, { plate: 'AA-00-AA', hits: 2, of: 2, since: '2026-10-12' });
     // associar o genérico à viatura a partir de 12/10: as transações passam a ser conferidas
