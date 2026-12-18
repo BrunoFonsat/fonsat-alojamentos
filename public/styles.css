@@ -152,15 +152,18 @@ dialog.dlg::backdrop{background:rgba(10,16,20,.5)}
 .leaflet-control-attribution{font-size:10px}
 /* pinos: cor da ocupação + sigla da delegação (cores fixas, iguais nos dois temas) */
 .pin-wrap{background:none;border:0}
-.pin{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 system-ui,sans-serif;letter-spacing:0;color:#fff;background:#8a96a3;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);cursor:pointer}
-.pin.s-unknown{background:#7c6fd6}.pin.s-ok{background:#1f9d55}.pin.s-full{background:#e0a100;color:#1d1d1d}.pin.s-over{background:#d64545}
+/* ponto fixo: gota com ponta para baixo (a ponta é o local exato) */
+.drop{display:block;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 2px 2.5px rgba(0,0,0,.4))}
+.drop .db{fill:var(--c);stroke:#fff;stroke-width:2}.drop .dc{fill:var(--c)}
+.pin{--c:#8a96a3;position:relative;width:30px;height:40px;cursor:pointer;transition:transform .15s;transform-origin:50% 100%}
+.pin:hover{transform:scale(1.12)}
+.pin.s-unknown{--c:#7c6fd6}.pin.s-ok{--c:#1f9d55}.pin.s-full{--c:#e0a100}.pin.s-over{--c:#d64545}
 .cluster{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#8a96a3;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;transition:transform .15s}
 .cluster:hover{transform:scale(1.08)}
 .cluster{width:50px;height:50px}
 .cluster .cn{width:34px;height:34px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fff;color:#1d1d1d;font:700 13px/1 system-ui,sans-serif}
 .cluster .cn small{font-size:8.5px;font-weight:700;letter-spacing:.3px;color:#55606b;margin-top:1px}
-.pin.bld{width:38px;height:38px;border-radius:10px;position:relative}
-.pin.bld .fl{position:absolute;right:-7px;top:-7px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#1d2733;color:#fff;font-size:10px;display:grid;place-items:center;border:2px solid #fff}
+.pin.bld .fl{position:absolute;right:-8px;top:-6px;font-weight:700;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#1d2733;color:#fff;font-size:10px;display:grid;place-items:center;border:2px solid #fff}
 .pop .floors{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
 .pop .floors li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center}
 .cluster.mini{display:inline-grid;width:20px;height:20px;border-width:1px;box-shadow:none;margin-right:6px;vertical-align:middle;cursor:default}
@@ -570,10 +573,10 @@ tr.fxbadrow td{background:var(--bad-soft)}
 .mapwrap:fullscreen{background:var(--bg);padding:12px}.mapwrap:fullscreen .map{height:calc(100vh - 24px)}
 /* postos Cepsa / Moeve */
 .posto-wrap{background:none;border:0}
-.posto{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:#e0561b;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);box-sizing:border-box}
-.posto svg{width:14px;height:14px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.posto.pcl{width:28px;height:28px;border-radius:50%;color:#fff;font:700 11px/1 system-ui,sans-serif;background:#e0561b;opacity:.9}
-.posto.mini{display:inline-block;width:14px;height:14px;border-radius:4px;border-width:1px}
+.posto{--c:#e0561b;width:26px;height:35px;cursor:pointer}
+.posto .pump{fill:none;stroke:#e0561b;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.posto.pcl{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 11px/1 system-ui,sans-serif;background:#e0561b;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);box-sizing:border-box;opacity:.9}
+.posto.mini{display:inline-block;width:11px;height:11px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#e0561b;border:1.5px solid #fff;box-shadow:0 0 0 1px #e0561b;margin:0 3px}
 .mfilters select{width:auto;flex:0 1 240px}
 .mcf>select{width:auto;flex:0 0 auto}
 .mapop .map{height:calc(100vh - 150px)}

@@ -387,8 +387,12 @@ function makeMap(el, center, zoom) {
   maps.push(m);
   return m;
 }
-/** Pino redondo na cor da ocupação, com a sigla da delegação (AS, CT, PT). */
-const pinIcon = (x) => L.divIcon({ html: h('div', { class: `pin s-${statusOf(x)}`, title: x.name }, DEL_SHORT[x.delegation] ?? '?'), className: 'pin-wrap', iconSize: [34, 34], iconAnchor: [17, 17], popupAnchor: [0, -16] });
+/** Pino de ponto fixo (gota com ponta para baixo): círculo de cor dentro de um anel branco; `inner` troca o miolo (ex.: bomba nos postos). */
+const DROP_PATH = 'M15 1.5C7.5 1.5 1.5 7.4 1.5 14.8c0 9.6 11.2 21.4 12.5 22.8a1.4 1.4 0 0 0 2 0c1.3-1.4 12.5-13.2 12.5-22.8C28.5 7.4 22.5 1.5 15 1.5z';
+const dropSvg = (inner = '<circle cx="15" cy="14.6" r="8" fill="#fff"/><circle cx="15" cy="14.6" r="5" class="dc"/>') => `<svg class="drop" viewBox="0 0 30 40" aria-hidden="true"><path class="db" d="${DROP_PATH}"/>${inner}</svg>`;
+/** Alojamento: só a cor da ocupação (sem sigla da delegação). */
+const pinIcon = (x) => { const d = h('div', { class: `pin s-${statusOf(x)}`, title: x.name }); d.innerHTML = dropSvg();
+  return L.divIcon({ html: d, className: 'pin-wrap', iconSize: [30, 40], iconAnchor: [15, 39], popupAnchor: [0, -36] }); };
 function popupFor(x) {
   const s = stats(x), st = statusOf(x);
   const line = (l, v) => h('div', { class: 'pl' }, h('span', l), h('b', v));
@@ -406,8 +410,8 @@ const floorsOf = (x) => (x.building ? D.houses.filter((y) => y.building && bldKe
 function buildingPin(xs) {
   const worst = ST_RANK.find((k) => xs.some((x) => statusOf(x) === k)) ?? 'off';
   const T = totals(xs), x0 = xs[0];
-  const ic = L.divIcon({ html: h('div', { class: `pin bld s-${worst}`, title: `${x0.building} · ${xs.length} andares` }, DEL_SHORT[x0.delegation] ?? '?', h('span', { class: 'fl' }, String(xs.length))),
-    className: 'pin-wrap', iconSize: [38, 38], iconAnchor: [19, 19], popupAnchor: [0, -18] });
+  const pd = h('div', { class: `pin bld s-${worst}`, title: `${x0.building} · ${xs.length} andares` }); pd.innerHTML = dropSvg(); pd.append(h('span', { class: 'fl' }, String(xs.length)));
+  const ic = L.divIcon({ html: pd, className: 'pin-wrap', iconSize: [30, 40], iconAnchor: [15, 39], popupAnchor: [0, -36] });
   const line = (l, v) => h('div', { class: 'pl' }, h('span', l), h('b', v));
   const pop = h('div', { class: 'pop' }, h('div', { class: 'pt' }, icon('building'), ' ', x0.building), h('div', { class: 'muted' }, [delLabel(x0.delegation), x0.region, `${xs.length} andares`].filter(Boolean).join(' · ')),
     line('Ocupação', `${T.used}${T.cap ? ` / ${T.cap}` : ''} camas`), line('Custo mensal', eur(T.cost, 0)), line('Custo por pessoa', eur(T.perPerson, 0)),
@@ -443,7 +447,7 @@ function pinGroup() {
         .map(([k, q]) => { const a = (acc / n) * 360, b = ((acc += q) / n) * 360; return `${ST_COLOR[k]} ${a}deg ${b}deg`; });
       const worst = ST_RANK.find((k) => kids.some((mk) => mk.options.st === k)) ?? 'off';
       return L.divIcon({ html: h('div', { class: `cluster s-${worst}`, style: `background:conic-gradient(${stops.join(',')})`, title: `${n} alojamentos (${dels}) — clique para ver a lista` },
-          h('span', { class: 'cn' }, h('b', String(n)), h('small', { class: dels.includes('·') ? 'mix' : '' }, dels))),
+          h('span', { class: 'cn' }, h('b', String(n)))),
         className: 'pin-wrap', iconSize: [50, 50], iconAnchor: [25, 25] });
     },
   });
@@ -1231,7 +1235,7 @@ function fleetLayer(m, ui, houses) {
 
 // ---------- postos Cepsa / Moeve (listas oficiais DGEG + Geoportal de Gasolineras, em public/postos-moeve.json; atualizar com scripts/atualizar-postos.js) ----------
 let postosData = null;
-const POSTO_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h13M3 10h11M14 8h3l3 3v7a1.5 1.5 0 0 1-3 0v-4h-3"/></svg>';
+const POSTO_SVG = '<circle cx="15" cy="14.6" r="9" fill="#fff"/><svg x="8" y="7.6" width="14" height="14" viewBox="0 0 24 24" class="pump"><path d="M3 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h13M3 10h11M14 8h3l3 3v7a1.5 1.5 0 0 1-3 0v-4h-3"/></svg>';
 function postosLayer(m, chk, onCount) {
   const layer = L.markerClusterGroup ? L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 50, disableClusteringAtZoom: 12,
     iconCreateFunction: (c) => L.divIcon({ html: `<div class="posto pcl">${c.getChildCount()}</div>`, className: 'posto-wrap', iconSize: [28, 28], iconAnchor: [14, 14] }) }) : L.layerGroup();
@@ -1241,7 +1245,7 @@ function postosLayer(m, chk, onCount) {
     try {
       postosData ??= await (await fetch('/postos-moeve.json')).json();
       if (!maps.includes(m)) return;
-      const ic = L.divIcon({ html: `<div class="posto">${POSTO_SVG}</div>`, className: 'posto-wrap', iconSize: [24, 24], iconAnchor: [12, 12], popupAnchor: [0, -12] });
+      const ic = L.divIcon({ html: `<div class="posto">${dropSvg(POSTO_SVG)}</div>`, className: 'posto-wrap', iconSize: [26, 35], iconAnchor: [13, 34], popupAnchor: [0, -31] });
       const mks = postosData.rows.map(([lat, lng, brand, name, addr, city, hours]) => L.marker([lat, lng], { icon: ic, title: name || brand }).bindPopup(() => h('div', { class: 'pop' },
         h('div', { class: 'pt' }, name ? `${brand} · ${name}` : `Posto ${brand}`),
         addr || city ? h('div', { class: 'muted' }, [addr, city].filter(Boolean).join(', ')) : null,
@@ -1330,8 +1334,7 @@ function viewMap() {
     h('div', { class: 'mlg' },
       h('b', 'Alojamentos'), ...['ok', 'full', 'over', 'empty', 'unknown'].map((k) => h('span', h('span', { class: `dot s-${k}` }), STATUS[k])),
       fleetOk ? h('b', 'Viaturas') : null, ...(fleetOk ? Object.entries(FLEET_ST).map(([k, l]) => h('span', h('span', { class: `dot c-${k}` }), l)) : []),
-      h('b', 'Postos'), h('span', h('span', { class: 'posto mini' }), 'Cepsa / Moeve'),
-      h('span', { class: 'muted small' }, 'AST Astúrias · CAT Catalunha · POR Porto')));
+      h('b', 'Postos'), h('span', h('span', { class: 'posto mini' }), 'Cepsa / Moeve')));
   mounts.push(() => {
     if (!window.L) { el.replaceChildren(alert('bad', 'Não foi possível carregar o mapa.')); return; }
     seaFilter();
@@ -1384,7 +1387,7 @@ function viewMap() {
     hq.addEventListener('input', () => { clearTimeout(hqT); hqT = setTimeout(() => { mem.mapHq = hq.value; remember(); clearBtn.disabled = !hq.value && !filtersOn; drawHouses(true); }, 250); });
     const applyH = () => { mem.housesOn = chkH.checked; remember(); if (chkH.checked) group.addTo(m); else group.remove(); hq.disabled = !chkH.checked; };
     chkH.addEventListener('change', applyH);
-    drawHouses(!!del); applyH(); // sem delegação escolhida: fica a Península inteira
+    drawHouses(!!del || !!mem.mapRegion); applyH(); // com delegação ou região escolhida: aproxima-se dos alojamentos dela; senão fica a Península inteira
     showMissing();
     if (fleetOk) fleetLayer(m, { chk: chkV, q: vq, results: vres, stSel: vst,
       onInfo: (t, bad) => { vInfo.replaceChildren(bad ? h('span', { class: 'warn-t' }, t) : t); },
