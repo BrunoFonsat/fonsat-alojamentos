@@ -36,7 +36,7 @@ ok(true, 'funcionário: lista enviada («¡Gracias!»)');
 // 2) revisor abre a vistoria desse alojamento: o problema está lá, com a foto
 await rev.bringToFront(); await rev.goto(`${B}/#/vistoria`); await rev.waitForSelector('.mhpick input'); await rev.type('.mhpick input', houseName.slice(0, 8)); await wait(300);
 await rev.evaluate((n) => [...document.querySelectorAll('ul.mhouses button')].find((b) => b.querySelector('b').textContent === n).click(), houseName);
-await rev.waitForSelector('.vsec'); await wait(800);
+await rev.waitForSelector('.vwiz'); await wait(500); await rev.click('.vfoot .vnext'); await wait(300); // passo 2: pendências
 await rev.evaluate((tag) => [...document.querySelectorAll('.vpend')].find((x) => x.innerText.includes(tag))?.scrollIntoView({ block: 'center' }), TAG); await wait(1500);
 const pend = await rev.evaluate((tag) => { const el = [...document.querySelectorAll('.vpend')].find((x) => x.innerText.includes(tag)); return el ? { txt: el.innerText.replace(/\s+/g, ' '), img: [...el.querySelectorAll('img')].map((i) => i.naturalWidth) } : null; }, TAG);
 ok(!!pend, `revisor: o aviso do funcionário aparece na vistoria (${pend?.txt.slice(0, 70)}…)`);
@@ -44,13 +44,16 @@ ok(pend?.img.length === 1 && pend.img[0] > 0, 'revisor: a foto do funcionário c
 // responde: esta «Todavía no» (com nota), as outras pendências «Resuelto», tudo «Bien»
 await rev.evaluate((tag) => { document.querySelectorAll('.vpend').forEach((el) => el.querySelector(el.innerText.includes(tag) ? '.mtg .no' : '.mtg .yes').click()); }, TAG);
 await rev.evaluate((tag) => { const el = [...document.querySelectorAll('.vpend')].find((x) => x.innerText.includes(tag)); const i = el.querySelector('input[type=text]'); i.value = 'Falta pieza del técnico'; i.dispatchEvent(new Event('input')); }, TAG);
-await rev.evaluate(() => document.querySelectorAll('.vitem .mtg .yes').forEach((b) => b.click()));
+// passos seguintes: «Tudo bem nesta secção» em cada um até ao último (rever e assinar)
+while (await rev.$('.vfoot .vnext')) { await rev.evaluate(() => document.querySelector('.vallok')?.click()); await wait(150); await rev.click('.vfoot .vnext'); await wait(250); }
+ok(await rev.evaluate(() => !document.querySelector('ul.vsum li.miss')), 'revisor: no resumo final não falta nenhum ponto');
 await rev.evaluate(() => [...document.querySelectorAll('.vgen button')].find((b) => b.classList.contains('g-reparar')).click());
-ok(await rev.evaluate(() => document.querySelector('.btn.mbig').disabled), 'revisor: sem assinatura o botão de enviar está bloqueado');
-await rev.evaluate(() => document.querySelector('canvas.msign').scrollIntoView({ block: 'center' })); const bb = await (await rev.$('canvas.msign')).boundingBox();
+ok(await rev.evaluate(() => document.querySelector('.vfoot .btn.pri').disabled), 'revisor: sem assinatura o botão de enviar está bloqueado');
+await rev.click('.vsignbtn'); await rev.waitForSelector('canvas.vsigncv'); await wait(300); const bb = await (await rev.$('canvas.vsigncv')).boundingBox();
 await rev.mouse.move(bb.x + 20, bb.y + 50); await rev.mouse.down(); for (let i = 0; i < 25; i++) await rev.mouse.move(bb.x + 20 + i * 10, bb.y + 50 + Math.sin(i / 3) * 20); await rev.mouse.up();
-ok(!(await rev.evaluate(() => document.querySelector('.btn.mbig').disabled)), 'revisor: depois de assinar o botão fica ativo');
-await rev.click('.btn.mbig'); await rev.waitForSelector('.vdone, .alert.bad', { timeout: 20000 });
+await rev.click('.vsignft .btn.pri'); await wait(300);
+ok(!(await rev.evaluate(() => document.querySelector('.vfoot .btn.pri').disabled)), 'revisor: depois de assinar o botão fica ativo');
+await rev.click('.vfoot .btn.pri'); await rev.waitForSelector('.vdone, .alert.bad', { timeout: 20000 });
 const res = await rev.evaluate(() => (document.querySelector('.vdone') ?? document.querySelector('.alert.bad')).innerText.replace(/\s+/g, ' '));
 ok(/enviada/.test(res), `revisor: vistoria enviada (${res.slice(0, 80)})`);
 // 3) exportar PDF: a janela do relatório tem o aviso do funcionário, a resposta, a foto e a assinatura
@@ -93,7 +96,7 @@ await rev.keyboard.press('Escape');
 const k = await rev.evaluate(() => [...document.querySelectorAll('.kpi')].map((x) => x.innerText.replace(/\s+/g, ' ')).join(' | '));
 ok(/Gasto em manutenção/.test(k), `Manutenção: cartões atualizados (${k})`);
 // a pendência já não aparece na vistoria seguinte desse alojamento
-await rev.goto(`${B}/#/vistoria/${houseId}`); await rev.waitForSelector('.vsec'); await wait(600);
+await rev.goto(`${B}/#/vistoria/${houseId}`); await rev.waitForSelector('.vwiz'); await wait(600); await rev.click('.vfoot .vnext'); await wait(300);
 ok(!(await rev.evaluate((tag) => document.body.innerText.includes(tag), TAG)), 'vistoria seguinte: a pendência tratada já não aparece');
 ok(errs.length === 0, `sem erros na página${errs.length ? `: ${errs.join(' | ')}` : ''}`);
 await browser.close();

@@ -4401,7 +4401,7 @@ function side(route) {
 
 let lastRoute = null;
 function render() {
-  document.body.classList.remove('mapfull'); // o mapa em janela toda só vale dentro do Mapa
+  document.body.classList.remove('mapfull', 'vfocus'); // o mapa em janela toda só vale dentro do Mapa
   for (const m of maps) m.remove();
   maps = []; mounts = [];
   let route = location.hash.replace(/^#\/?/, '');

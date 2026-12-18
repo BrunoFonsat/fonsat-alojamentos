@@ -284,96 +284,225 @@ export function viewInspection(houseId) {
     return wrap;
   }
   wrap.append(h('p', { class: 'muted' }, 'A carregar…'));
-  api('GET', `/api/manutencao/vistoria/inicio?house=${houseId}`).then((s) => { if (wrap.isConnected) wrap.replaceChildren(form(s)); }).catch((e) => wrap.replaceChildren(alert('bad', e.message)));
+  document.body.classList.add('vfocus'); // no telemóvel esconde o menu da app: a vistoria tem a sua própria barra
+  Promise.all([api('GET', `/api/manutencao/vistoria/inicio?house=${houseId}`), drafts.get(draftKey(houseId))]).then(([s, d]) => {
+    if (!wrap.isConnected) return;
+    if (d && Date.now() - d.at > DRAFT_DAYS * 864e5) { drafts.del(draftKey(houseId)); d = null; }
+    if (!d) { wrap.replaceChildren(form(s)); return; }
+    wrap.replaceChildren(draftChoice(s, d, (keep) => { if (!keep) drafts.del(draftKey(houseId)); wrap.replaceChildren(form(s, keep ? d : null)); window.scrollTo(0, 0); }));
+  }).catch((e) => wrap.replaceChildren(alert('bad', e.message)));
   return wrap;
 }
 
-function form(s) {
-  const st = { lang: C.mem.vLang ?? 'es', kind: 'piso', items: {}, pending: {}, keys: [{ place: '', expected: '', found: '', obs: '' }], problems: [{ text: '', reported: '' }], general: null, photos: {}, signed: false };
+// textos do assistente passo a passo (os do checklist estão em checklist.js)
+const WZ = {
+  pt: { of: (n, t) => `Passo ${n} de ${t}`, prev: 'Anterior', next: 'Seguinte', allOk: 'Tudo bem nesta secção', count: (a, t) => `${a} de ${t}`,
+    review: 'Rever e assinar', missing: (n) => `falta${n === 1 ? '' : 'm'} ${n}`, probs: (n) => `${n} problema${n === 1 ? '' : 's'}`, go: 'Ir', allDone: 'Todos os pontos estão respondidos.',
+    sum: 'Resumo', signBtn: 'Assinar', signAgain: 'Assinar de novo', signTitle: 'Assine com o dedo dentro do quadro', signRotate: 'Dica: rode o telemóvel para ter mais espaço.',
+    cancel: 'Cancelar', confirm: 'Confirmar assinatura', draft: (d) => `Há uma vistoria por acabar neste alojamento, guardada ${d}.`, cont: 'Continuar onde parei', restart: 'Começar de novo',
+    savedNote: 'O que preencher fica guardado neste aparelho até enviar, mesmo que feche a página.', needAll: 'Responda a todos os pontos antes de enviar.', exit: 'Sair', signed: 'Assinado', none: 'Sem nada a registar' },
+  es: { of: (n, t) => `Paso ${n} de ${t}`, prev: 'Anterior', next: 'Siguiente', allOk: 'Todo bien en esta sección', count: (a, t) => `${a} de ${t}`,
+    review: 'Revisar y firmar', missing: (n) => `falta${n === 1 ? '' : 'n'} ${n}`, probs: (n) => `${n} problema${n === 1 ? '' : 's'}`, go: 'Ir', allDone: 'Todos los puntos están respondidos.',
+    sum: 'Resumen', signBtn: 'Firmar', signAgain: 'Firmar de nuevo', signTitle: 'Firme con el dedo dentro del recuadro', signRotate: 'Consejo: gire el móvil para tener más espacio.',
+    cancel: 'Cancelar', confirm: 'Confirmar firma', draft: (d) => `Hay una revisión sin terminar en este alojamiento, guardada ${d}.`, cont: 'Seguir donde lo dejé', restart: 'Empezar de nuevo',
+    savedNote: 'Lo que rellene queda guardado en este dispositivo hasta enviarlo, aunque cierre la página.', needAll: 'Responda a todos los puntos antes de enviar.', exit: 'Salir', signed: 'Firmado', none: 'Nada que registrar' },
+};
+
+// rascunho da vistoria guardado no aparelho (IndexedDB: cabe com as fotos; apaga-se ao enviar ou ao fim de 7 dias)
+const DRAFT_DAYS = 7;
+const drafts = (() => {
+  let p;
+  const open = () => (p ??= new Promise((ok, ko) => { const r = indexedDB.open('aloj-vistoria', 1); r.onupgradeneeded = () => r.result.createObjectStore('drafts'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }));
+  const tx = async (mode, f) => { const db = await open(); return new Promise((ok, ko) => { const t = db.transaction('drafts', mode); const r = f(t.objectStore('drafts')); t.oncomplete = () => ok(r?.result); t.onerror = () => ko(t.error); }); };
+  const safe = (f) => async (...a) => { try { return await f(...a); } catch { return null; } };
+  return { get: safe((k) => tx('readonly', (s) => s.get(k))), put: safe((k, v) => tx('readwrite', (s) => s.put(v, k))), del: safe((k) => tx('readwrite', (s) => s.delete(k))) };
+})();
+const draftKey = (houseId) => `${C.user().id ?? C.user().email}:${houseId}`;
+
+/** Assinatura em ecrã cheio: devolve (por onok) um PNG recortado à volta do traço. */
+function signPad(L, onok) {
+  const w = L ? WZ.es : WZ.pt;
+  const cv = h('canvas', { class: 'vsigncv', 'aria-label': w.signTitle });
+  const ok = h('button', { type: 'button', class: 'btn pri', disabled: true }, w.confirm);
+  const ov = h('div', { class: 'vsignov', role: 'dialog', 'aria-modal': 'true', 'aria-label': w.signTitle },
+    h('div', { class: 'vsignhd' }, h('b', w.signTitle), h('span', { class: 'vsignrot' }, w.signRotate)),
+    h('div', { class: 'vsignbox' }, cv),
+    h('div', { class: 'vsignft' }, h('button', { type: 'button', class: 'btn', onclick: () => clear() }, L ? 'Borrar' : 'Limpar'), h('span', { class: 'grow' }),
+      h('button', { type: 'button', class: 'btn ghost', onclick: () => close() }, w.cancel), ok));
+  const g = cv.getContext('2d'); let k = 1, drawing = false, pts = 0, box = null;
+  const clear = () => { g.clearRect(0, 0, cv.width, cv.height); pts = 0; box = null; ok.disabled = true; };
+  const fit = () => { const r = cv.getBoundingClientRect(); k = Math.min(2, window.devicePixelRatio || 1); cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); clear(); };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+  const grow = ([x, y]) => { box = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] : [x, y, x, y]; };
+  cv.addEventListener('pointerdown', (e) => { drawing = true; cv.setPointerCapture(e.pointerId); const p = pos(e); g.beginPath(); g.moveTo(...p); grow(p); e.preventDefault(); });
+  cv.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); g.lineWidth = 3 * k; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#16202a'; g.lineTo(...p); g.stroke(); grow(p); if (++pts > 12) ok.disabled = false; e.preventDefault(); });
+  const end = () => { drawing = false; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  const key = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { window.removeEventListener('resize', fit); document.removeEventListener('keydown', key); ov.remove(); document.body.classList.remove('noscroll');
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); };
+  ok.addEventListener('click', () => {
+    const m = 12 * k, [x0, y0] = [Math.max(0, box[0] - m), Math.max(0, box[1] - m)], [x1, y1] = [Math.min(cv.width, box[2] + m), Math.min(cv.height, box[3] + m)];
+    const s = Math.min(1, 900 / (x1 - x0), 300 / (y1 - y0)), out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round((x1 - x0) * s)); out.height = Math.max(1, Math.round((y1 - y0) * s));
+    out.getContext('2d').drawImage(cv, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height);
+    const url = out.toDataURL('image/png'); close(); onok(url);
+  });
+  document.body.append(ov); document.body.classList.add('noscroll');
+  window.addEventListener('resize', fit); document.addEventListener('keydown', key);
+  // no telemóvel tenta ecrã cheio e deitado (Android); onde não der, fica a janela toda
+  if (matchMedia('(pointer:coarse)').matches) ov.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}).finally(() => requestAnimationFrame(fit));
+  requestAnimationFrame(fit);
+}
+
+function form(s, draft = null) {
+  const st = { lang: C.mem.vLang ?? 'es', kind: 'piso', items: {}, pending: {}, keys: [{ place: '', expected: '', found: '', obs: '' }], problems: [{ text: '', reported: '' }], general: null, photos: {}, sign: null, step: 0, seen: [] };
   const sup = h('input', { type: 'text', maxlength: 120, value: C.user().name });
   const vdate = h('input', { type: 'date', value: today(), max: today() });
   const occ = h('input', { type: 'number', min: 0, max: 500, inputmode: 'numeric', value: s.occupants });
   const mgr = h('input', { type: 'text', maxlength: 120, value: s.manager?.name ?? '' });
   const phone = h('input', { type: 'tel', maxlength: 40, value: s.manager?.phone ?? '' });
   const recv = h('input', { type: 'text', maxlength: 120 });
+  const fields = { sup, vdate, occ, mgr, phone, recv };
+  if (draft) { // retoma o rascunho (só o que ainda faz sentido: pendências que continuam abertas)
+    const open = new Set(s.open.map((i) => String(i.id)));
+    Object.assign(st, draft.st);
+    st.pending = Object.fromEntries(Object.entries(st.pending ?? {}).filter(([id]) => open.has(id)));
+    st.photos = Object.fromEntries(Object.entries(st.photos ?? {}).filter(([ref]) => !ref.startsWith('pend:') || open.has(ref.slice(5))));
+    for (const [k, el] of Object.entries(fields)) if (draft.f?.[k] != null) el.value = draft.f[k];
+  }
   const photoCount = () => Object.values(st.photos).reduce((n, l) => n + l.length, 0);
   const photosOf = (ref) => (st.photos[ref] ??= []);
-  const root = h('div');
-  // assinatura: desenhada com o dedo (ou rato); sem assinatura não se envia
-  const pad2 = h('canvas', { class: 'msign', width: 600, height: 200, 'aria-label': 'Assinatura' });
-  const sendBtn = h('button', { class: 'btn pri mbig', type: 'button' });
-  const signHelp = h('div', { class: 'help' });
-  const syncSend = () => { const t = TXT[st.lang]; sendBtn.disabled = !st.signed; sendBtn.textContent = t.send; signHelp.textContent = st.signed ? '' : t.needSign; };
-  (() => {
-    const g = pad2.getContext('2d'); let drawing = false, pts = 0;
-    const pos = (e) => { const r = pad2.getBoundingClientRect(); return [(e.clientX - r.left) * (pad2.width / r.width), (e.clientY - r.top) * (pad2.height / r.height)]; };
-    pad2.addEventListener('pointerdown', (e) => { drawing = true; pad2.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); e.preventDefault(); });
-    pad2.addEventListener('pointermove', (e) => { if (!drawing) return; const [x, y] = pos(e); g.lineWidth = 2.6; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#16202a'; g.lineTo(x, y); g.stroke(); pts++; if (pts > 12 && !st.signed) { st.signed = true; syncSend(); } e.preventDefault(); });
-    const end = () => { drawing = false; };
-    pad2.addEventListener('pointerup', end); pad2.addEventListener('pointercancel', end);
-    pad2.clearSign = () => { g.clearRect(0, 0, pad2.width, pad2.height); pts = 0; st.signed = false; syncSend(); };
-  })();
+  const dkey = draftKey(s.house.id);
+  let saveT = null, sent = false;
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { if (!sent) drafts.put(dkey, { at: Date.now(), st, f: Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value])) }); }, 400); };
+  const pick = (opts = {}) => ({ label: TXT[st.lang].photo, canAdd: () => photoCount() < MAX_PHOTOS, onchange: save, ...opts });
+  const root = h('div', { class: 'vwiz' });
+  root.addEventListener('input', save); root.addEventListener('change', save);
+  const sendBtn = h('button', { class: 'btn pri', type: 'button' });
   const msg = h('div', { 'aria-live': 'polite' });
+  let focusObs = null;
+
+  const ans = (keys) => keys.filter((k) => st.items[k]?.st).length;
+  const keysBad = () => st.keys.some((k) => k.expected !== '' && k.found !== '' && Number(k.found) < Number(k.expected));
+  /** Passos do assistente e o estado de cada um (para a barra de progresso e o resumo final). */
+  const steps = () => {
+    const t = TXT[st.lang], L = st.lang === 'pt' ? 0 : 1, w = WZ[st.lang];
+    return [
+      { id: 'data', name: t.data, state: () => 'done' },
+      ...(s.open.length ? [{ id: 'pend', name: t.pend, total: s.open.length, done: () => s.open.filter((i) => typeof st.pending[i.id]?.resolved === 'boolean').length,
+        bad: () => s.open.filter((i) => st.pending[i.id]?.resolved === false).length }] : []),
+      { id: 'keys', name: t.keys, bad: () => (keysBad() ? 1 : 0) },
+      ...CHECK_SECTIONS.map((sec) => { const keys = sec.items.map(([k]) => k);
+        return { id: sec.key, sec, name: L ? sec.es : sec.pt, total: keys.length, done: () => ans(keys), bad: () => keys.filter((k) => st.items[k]?.st === 'mal').length }; }),
+      { id: 'probs', name: t.probs, bad: () => st.problems.filter((p) => p.text.trim()).length },
+      { id: 'end', name: w.review },
+    ].map((x) => ({ ...x, state() {
+      if (x.id === 'end') return st.sign ? 'done' : 'todo';
+      if (x.bad?.()) return 'bad';
+      if (x.total) { const d = x.done(); return d === x.total ? 'done' : d ? 'part' : 'todo'; }
+      return st.seen.includes(x.id) ? 'done' : 'todo';
+    } }));
+  };
+  const go = (n) => { st.step = n; if (!st.seen.includes(steps()[n].id)) st.seen.push(steps()[n].id); draw(); window.scrollTo(0, 0); };
 
   const draw = () => {
-    const t = TXT[st.lang], L = st.lang === 'pt' ? 0 : 1;
+    const t = TXT[st.lang], w = WZ[st.lang], L = st.lang === 'pt' ? 0 : 1;
+    const S = steps(); st.step = Math.min(st.step, S.length - 1); const cur = S[st.step];
+    if (!st.seen.includes(cur.id)) st.seen.push(cur.id);
     const tg = (val, opts, onpick) => h('div', { class: 'mtg', role: 'group' }, opts.map(([v, l, cls]) => h('button', { type: 'button', class: cls ?? '', 'aria-pressed': String(val === v), onclick: () => onpick(v) }, l)));
-    const pendBlock = s.open.length ? h('section', { class: 'panel vsec' }, h('h2', `${t.pend} (${s.open.length})`), h('p', { class: 'muted small' }, t.pendI),
-      s.open.map((i) => {
-        const p = (st.pending[i.id] ??= { resolved: null, obs: '' });
-        const obs = h('input', { type: 'text', maxlength: 500, placeholder: t.obs, value: p.obs, oninput: (e) => { p.obs = e.target.value; } });
-        return h('div', { class: `vpend${p.resolved === false ? ' bad' : p.resolved ? ' ok' : ''}` },
-          h('div', { class: 'vpt' }, h('b', i.title), i.priority === 'urgente' ? C.chip('bad', 'Urgente') : null),
-          h('div', { class: 'muted small' }, t.from(SRC_L[st.lang][i.source], dateLabel(i.occurred_on))), i.details && i.details !== i.title ? h('div', { class: 'small' }, i.details) : null,
-          photoStrip(i.photos),
-          tg(p.resolved, [[true, t.res, 'yes'], [false, t.notRes, 'no']], (v) => { p.resolved = v; autoGeneral(); draw(); }), obs,
-          photoPicker(photosOf(`pend:${i.id}`), { label: t.photo, canAdd: () => photoCount() < MAX_PHOTOS }));
-      })) : null;
-    const keyRows = st.keys.map((k, n) => {
-      const inp = (f, attrs) => h('input', { ...attrs, value: k[f], oninput: (e) => { k[f] = e.target.value; ck.textContent = done(); autoGeneral(); } });
-      const done = () => (k.expected === '' || k.found === '' ? '—' : Number(k.found) >= Number(k.expected) ? `✓ ${t.yes}` : `✕ ${t.no}`);
-      const ck = h('span', { class: 'vck' }, done());
-      return h('div', { class: 'vkey' }, inp('place', { type: 'text', maxlength: 60, placeholder: t.place, 'aria-label': t.place }),
-        h('label', { class: 'vnum' }, h('span', t.exp), inp('expected', { type: 'number', min: 0, max: 99, inputmode: 'numeric' })),
-        h('label', { class: 'vnum' }, h('span', t.found), inp('found', { type: 'number', min: 0, max: 99, inputmode: 'numeric' })),
-        h('div', { class: 'vnum' }, h('span', t.complete), ck),
-        inp('obs', { type: 'text', maxlength: 200, placeholder: t.obs, class: 'vobs' }),
-        st.keys.length > 1 ? h('button', { type: 'button', class: 'btn ghost sm', 'aria-label': 'Retirar linha', onclick: () => { st.keys.splice(n, 1); autoGeneral(); draw(); } }, '✕') : null);
-    });
-    const sections = CHECK_SECTIONS.map((sec) => h('section', { class: 'panel vsec' }, h('h2', L ? sec.es : sec.pt),
-      sec.items.map(([key, pt, es, optional]) => {
-        const v = (st.items[key] ??= { st: null, obs: '' });
-        const obs = h('textarea', { rows: 2, maxlength: 500, placeholder: v.st === 'mal' ? t.obsBad : t.obs, oninput: (e) => { v.obs = e.target.value; } }); obs.value = v.obs;
-        return h('div', { class: `vitem${v.st === 'mal' ? ' bad' : v.st ? ' ok' : ''}` },
-          h('div', { class: 'vlbl' }, L ? es : pt),
-          tg(v.st, [['ok', t.ok, 'yes'], ['mal', t.bad, 'no'], ...(optional ? [['na', t.na, '']] : [])], (x) => { v.st = x; autoGeneral(); draw(); }),
-          v.st === 'mal' || v.obs ? h('div', { class: 'vmore' }, obs, photoPicker(photosOf(`item:${key}`), { label: t.photo, canAdd: () => photoCount() < MAX_PHOTOS })) : null);
-      })));
-    const probs = h('section', { class: 'panel vsec' }, h('h2', t.probs), st.problems.map((p, n) => h('div', { class: 'vprob' },
-      h('input', { type: 'text', maxlength: 200, placeholder: t.probT, value: p.text, oninput: (e) => { p.text = e.target.value; autoGeneral(); } }),
-      h('input', { type: 'text', maxlength: 120, placeholder: t.probR, value: p.reported, oninput: (e) => { p.reported = e.target.value; } }),
-      photoPicker(photosOf(`prob:${n}`), { label: t.photo, canAdd: () => photoCount() < MAX_PHOTOS }))),
-      h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { st.problems.push({ text: '', reported: '' }); draw(); } }, t.addRow));
-    drawGen();
-    const gen = h('section', { class: 'panel vsec' }, h('h2', t.general), genHelp, genBox,
-      h('h2', { class: 'vsign' }, t.sign), pad2, h('div', { class: 'mbtns' }, h('button', { type: 'button', class: 'btn sm', onclick: () => pad2.clearSign() }, t.clear)),
-      h('label', { class: 'f' }, t.recv, recv), msg, signHelp, sendBtn);
-    root.replaceChildren(
-      h('div', { class: 'head' }, h('div', h('h1', t.title), h('div', { class: 'sub' }, h('b', s.house.name), s.house.address ? h('span', s.house.address) : null)),
-        h('div', { class: 'acts' }, C.seg([['pt', 'Português'], ['es', 'Español']], st.lang, (v) => { st.lang = v; C.mem.vLang = v; C.remember(); draw(); }), h('a', { class: 'btn ghost', href: '#/manutencao' }, '✕'))),
-      h('p', { class: 'muted' }, t.intro),
-      h('section', { class: 'panel vsec' }, h('h2', t.data), h('div', { class: 'vgrid' },
-        h('label', { class: 'f' }, t.sup, sup), h('label', { class: 'f' }, t.date, vdate),
-        h('div', { class: 'f' }, h('span', t.kind), tg(st.kind, [['piso', t.piso], ['hotel', t.hotel]], (v) => { st.kind = v; draw(); })), h('label', { class: 'f' }, t.occ, occ),
-        h('label', { class: 'f' }, t.mgr, mgr), h('label', { class: 'f' }, t.phone, phone))),
-      pendBlock,
-      h('section', { class: 'panel vsec' }, h('h2', t.keys), h('p', { class: 'muted small' }, t.keysI), keyRows, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { st.keys.push({ place: '', expected: '', found: '', obs: '' }); draw(); } }, t.addRow)),
-      sections, probs, gen);
-    syncSend();
+    const secHead = (title, extra) => h('div', { class: 'vsech' }, h('h2', title), extra ?? null);
+    const counter = (x) => (x.total ? h('span', { class: `vcount ${x.state()}` }, w.count(x.done(), x.total)) : null);
+    let body;
+    if (cur.id === 'data') {
+      body = h('section', { class: 'panel vsec' }, secHead(t.data), h('p', { class: 'muted small' }, t.intro),
+        h('div', { class: 'vgrid' },
+          h('label', { class: 'f' }, t.sup, sup), h('label', { class: 'f' }, t.date, vdate),
+          h('div', { class: 'f' }, h('span', t.kind), tg(st.kind, [['piso', t.piso], ['hotel', t.hotel]], (v) => { st.kind = v; draw(); })), h('label', { class: 'f' }, t.occ, occ),
+          h('label', { class: 'f' }, t.mgr, mgr), h('label', { class: 'f' }, t.phone, phone)),
+        h('p', { class: 'vnote' }, C.icon('check'), w.savedNote));
+    } else if (cur.id === 'pend') {
+      body = h('section', { class: 'panel vsec' }, secHead(`${t.pend}`, counter(cur)), h('p', { class: 'muted small' }, t.pendI),
+        s.open.map((i) => {
+          const p = (st.pending[i.id] ??= { resolved: null, obs: '' });
+          const obs = h('input', { type: 'text', maxlength: 500, placeholder: t.obs, value: p.obs, oninput: (e) => { p.obs = e.target.value; } });
+          return h('div', { class: `vpend${p.resolved === false ? ' bad' : p.resolved ? ' ok' : ''}` },
+            h('div', { class: 'vpt' }, h('b', i.title), i.priority === 'urgente' ? C.chip('bad', 'Urgente') : null),
+            h('div', { class: 'muted small' }, t.from(SRC_L[st.lang][i.source], dateLabel(i.occurred_on))), i.details && i.details !== i.title ? h('div', { class: 'small' }, i.details) : null,
+            photoStrip(i.photos),
+            tg(p.resolved, [[true, `✓ ${t.res}`, 'yes'], [false, t.notRes, 'no']], (v) => { p.resolved = v; autoGeneral(); draw(); }), obs,
+            photoPicker(photosOf(`pend:${i.id}`), pick()));
+        }));
+    } else if (cur.id === 'keys') {
+      const keyRows = st.keys.map((k, n) => {
+        const inp = (f, attrs) => h('input', { ...attrs, value: k[f], oninput: (e) => { k[f] = e.target.value; ck.textContent = done(); ck.className = `vck ${cls()}`; autoGeneral(); } });
+        const done = () => (k.expected === '' || k.found === '' ? '—' : Number(k.found) >= Number(k.expected) ? `✓ ${t.yes}` : `✕ ${t.no}`);
+        const cls = () => (k.expected === '' || k.found === '' ? '' : Number(k.found) >= Number(k.expected) ? 'ok' : 'bad');
+        const ck = h('span', { class: `vck ${cls()}` }, done());
+        return h('div', { class: 'vkey' }, inp('place', { type: 'text', maxlength: 60, placeholder: t.place, 'aria-label': t.place }),
+          h('label', { class: 'vnum' }, h('span', t.exp), inp('expected', { type: 'number', min: 0, max: 99, inputmode: 'numeric' })),
+          h('label', { class: 'vnum' }, h('span', t.found), inp('found', { type: 'number', min: 0, max: 99, inputmode: 'numeric' })),
+          h('div', { class: 'vnum' }, h('span', t.complete), ck),
+          inp('obs', { type: 'text', maxlength: 200, placeholder: t.obs, class: 'vobs' }),
+          st.keys.length > 1 ? h('button', { type: 'button', class: 'btn ghost sm vdel', 'aria-label': 'Retirar linha', onclick: () => { st.keys.splice(n, 1); autoGeneral(); draw(); } }, '✕') : null);
+      });
+      body = h('section', { class: 'panel vsec' }, secHead(t.keys), h('p', { class: 'muted small' }, t.keysI), keyRows,
+        h('button', { type: 'button', class: 'btn sm vadd', onclick: () => { st.keys.push({ place: '', expected: '', found: '', obs: '' }); draw(); } }, t.addRow));
+    } else if (cur.sec) {
+      const left = cur.sec.items.filter(([k]) => !st.items[k]?.st);
+      body = h('section', { class: 'panel vsec' }, secHead(cur.name, counter(cur)),
+        left.length ? h('button', { type: 'button', class: 'btn vallok', onclick: () => { for (const [k] of left) (st.items[k] ??= { st: null, obs: '' }).st = 'ok'; autoGeneral(); draw(); } }, C.icon('check'), w.allOk) : null,
+        cur.sec.items.map(([key, pt, es, optional]) => {
+          const v = (st.items[key] ??= { st: null, obs: '' });
+          const obs = h('textarea', { rows: 2, maxlength: 500, placeholder: v.st === 'mal' ? t.obsBad : t.obs, oninput: (e) => { v.obs = e.target.value; } }); obs.value = v.obs;
+          if (focusObs === key) { focusObs = null; requestAnimationFrame(() => obs.focus()); }
+          return h('div', { class: `vitem${v.st === 'mal' ? ' bad' : v.st ? ' ok' : ''}` },
+            h('div', { class: 'vlbl' }, L ? es : pt),
+            tg(v.st, [['ok', t.ok, 'yes'], ['mal', t.bad, 'no'], ...(optional ? [['na', t.na, '']] : [])], (x) => { if (x === 'mal' && v.st !== 'mal') focusObs = key; v.st = x; autoGeneral(); draw(); }),
+            v.st === 'mal' || v.obs ? h('div', { class: 'vmore' }, obs, photoPicker(photosOf(`item:${key}`), pick())) : null);
+        }));
+    } else if (cur.id === 'probs') {
+      body = h('section', { class: 'panel vsec' }, secHead(t.probs), h('p', { class: 'muted small' }, L ? 'Opcional: algo que no esté en la lista.' : 'Opcional: algo que não esteja na lista.'),
+        st.problems.map((p, n) => h('div', { class: 'vprob' },
+          h('input', { type: 'text', maxlength: 200, placeholder: t.probT, value: p.text, oninput: (e) => { p.text = e.target.value; autoGeneral(); } }),
+          h('input', { type: 'text', maxlength: 120, placeholder: t.probR, value: p.reported, oninput: (e) => { p.reported = e.target.value; } }),
+          photoPicker(photosOf(`prob:${n}`), pick()))),
+        h('button', { type: 'button', class: 'btn sm vadd', onclick: () => { st.problems.push({ text: '', reported: '' }); draw(); } }, t.addRow));
+    } else { // fim: resumo, estado geral, assinatura
+      drawGen();
+      const rows = S.slice(0, -1).filter((x) => x.id !== 'data').map((x) => {
+        const n = S.indexOf(x), miss = x.total ? x.total - x.done() : 0, bad = x.bad?.() ?? 0;
+        const txt = miss ? w.missing(miss) : bad ? w.probs(bad) : x.total || x.id === 'keys' || x.id === 'probs' ? (bad ? '' : x.total ? '✓' : st.seen.includes(x.id) ? '✓' : '—') : '';
+        return h('li', { class: miss ? 'miss' : bad ? 'bad' : 'ok' }, h('span', { class: 'vsn' }, x.name), h('span', { class: 'vss' }, txt),
+          h('button', { type: 'button', class: 'btn sm ghost', onclick: () => go(n) }, miss ? w.go : '✎'));
+      });
+      body = h('div', { class: 'vend' },
+        h('section', { class: 'panel vsec' }, secHead(w.sum), h('ul', { class: 'vsum' }, rows), allAnswered() ? h('p', { class: 'vnote' }, C.icon('check'), w.allDone) : null),
+        h('section', { class: 'panel vsec' }, secHead(t.general), genHelp, genBox),
+        h('section', { class: 'panel vsec' }, secHead(t.sign),
+          st.sign ? h('div', { class: 'vsigned' }, h('img', { src: st.sign, alt: w.signed }), h('div', { class: 'muted small' }, `${w.signed} · ${sup.value}`)) : null,
+          h('button', { type: 'button', class: `btn ${st.sign ? '' : 'pri'} vsignbtn`, onclick: () => signPad(L, (url) => { st.sign = url; save(); draw(); }) }, st.sign ? w.signAgain : `✍ ${w.signBtn}`),
+          h('label', { class: 'f' }, t.recv, recv)),
+        msg);
+    }
+    const top = h('div', { class: 'vtop' },
+      h('div', { class: 'vtop1' },
+        h('a', { class: 'btn ghost vexit', href: '#/manutencao', 'aria-label': w.exit, title: w.exit }, C.icon('back')),
+        h('div', { class: 'vtt' }, h('b', s.house.name), h('span', `${w.of(st.step + 1, S.length)} · ${cur.name}`)),
+        C.seg([['pt', 'PT'], ['es', 'ES']], st.lang, (v) => { st.lang = v; C.mem.vLang = v; C.remember(); draw(); })),
+      h('div', { class: 'vbar', role: 'list' }, S.map((x, n) => h('button', { type: 'button', role: 'listitem', class: `vseg ${x.state()}${n === st.step ? ' cur' : ''}`, title: x.name, 'aria-label': `${n + 1}. ${x.name}`, onclick: () => go(n) }))));
+    const last = st.step === S.length - 1;
+    const foot = h('div', { class: 'vfoot' },
+      h('button', { type: 'button', class: 'btn vprev', disabled: st.step === 0, onclick: () => go(st.step - 1) }, `← ${w.prev}`),
+      last ? sendBtn : h('button', { type: 'button', class: 'btn pri vnext', onclick: () => go(st.step + 1) }, st.step === S.length - 2 ? `${w.review} →` : `${w.next} →`));
+    root.replaceChildren(top, h('div', { class: 'vbody' }, body), foot);
+    syncSend(); save();
   };
+  const syncSend = () => { const t = TXT[st.lang], w = WZ[st.lang]; const okAll = allAnswered();
+    sendBtn.disabled = !st.sign || !okAll; sendBtn.textContent = t.send; sendBtn.title = !okAll ? w.needAll : !st.sign ? t.needSign : ''; };
   /** Há algum problema? «Mal», chaves em falta, pendência «ainda não» ou problema escrito (a mesma regra do servidor). */
   const hasProblem = () => Object.values(st.items).some((v) => v.st === 'mal') || st.problems.some((p) => p.text.trim())
-    || st.keys.some((k) => k.expected !== '' && k.found !== '' && Number(k.found) < Number(k.expected)) || Object.values(st.pending).some((p) => p.resolved === false);
+    || keysBad() || Object.values(st.pending).some((p) => p.resolved === false);
   const allAnswered = () => CHECK_ITEMS.every((i) => st.items[i.key]?.st) && s.open.every((i) => typeof st.pending[i.id]?.resolved === 'boolean');
   /** Estado geral automático: sem problemas e tudo respondido → «Tudo bem»; com problemas → «a reparar» (ou «urgente», se o supervisor o escolher). */
   const autoGeneral = () => {
@@ -385,32 +514,42 @@ function form(s) {
   function drawGen() {
     const L = st.lang === 'pt' ? 0 : 1, bad = hasProblem();
     genBox.replaceChildren(...Object.entries(GENERAL).map(([k, l]) => h('button', { type: 'button', class: `g-${k}`, 'aria-pressed': String(st.general === k),
-      disabled: bad ? k === 'ok' : true, onclick: () => { st.general = k; drawGen(); } }, l[L])));
+      disabled: bad ? k === 'ok' : true, onclick: () => { st.general = k; drawGen(); save(); } }, l[L])));
     genHelp.textContent = bad ? (L ? 'Hay problemas marcados: elija si es urgente de seguridad.' : 'Há problemas marcados: indique se é urgente de segurança.')
       : st.general === 'ok' ? (L ? 'Todo marcado como bien.' : 'Tudo marcado como bem.') : (L ? 'Se marca solo al responder todos los puntos.' : 'Marca-se sozinho quando responder a todos os pontos.');
   }
   sendBtn.addEventListener('click', async () => {
     const t = TXT[st.lang];
-    if (!st.signed) return;
+    if (!st.sign || !allAnswered()) return;
     const photos = Object.entries(st.photos).flatMap(([ref, l]) => l.map((data) => ({ ref, data })));
     const body = { house_id: s.house.id, visit_date: vdate.value, lang: st.lang, kind: st.kind, occupants: occ.value, supervisor: sup.value, manager_name: mgr.value, manager_phone: phone.value,
       keys: st.keys.filter((k) => k.place.trim() || k.expected !== '' || k.found !== ''), items: st.items,
       pending: Object.entries(st.pending).map(([id, p]) => ({ id: Number(id), resolved: p.resolved, obs: p.obs })),
-      problems: st.problems.filter((p) => p.text.trim()), general: st.general, signature: pad2.toDataURL('image/png'), received_by: recv.value, photos };
+      problems: st.problems.filter((p) => p.text.trim()), general: st.general, signature: st.sign, received_by: recv.value, photos };
     sendBtn.disabled = true; sendBtn.textContent = t.sending; msg.replaceChildren();
     try {
       const r = await api('POST', '/api/manutencao/vistorias', body);
+      sent = true; clearTimeout(saveT); await drafts.del(dkey);
       await C.reload(); cache = null;
       root.replaceChildren(h('div', { class: 'panel vdone' }, h('div', { class: 'vcheck' }, '✓'), h('h1', st.lang === 'pt' ? 'Vistoria enviada' : 'Revisión enviada'),
         h('p', st.lang === 'pt' ? `${r.created} pendência(s) nova(s)${s.open.length ? ` · ${r.resolved} de ${s.open.length} anterior(es) resolvida(s)` : ''}`
           : `${r.created} pendiente(s) nuevo(s)${s.open.length ? ` · ${r.resolved} de ${s.open.length} anterior(es) resuelto(s)` : ''}`),
-        h('div', { class: 'mbtns' }, h('button', { class: 'btn pri', type: 'button', onclick: () => inspectionPdf(r.id) }, C.icon('download'), st.lang === 'pt' ? 'Exportar PDF' : 'Exportar PDF'),
+        h('div', { class: 'mbtns' }, h('button', { class: 'btn pri', type: 'button', onclick: () => inspectionPdf(r.id) }, C.icon('download'), 'Exportar PDF'),
           h('a', { class: 'btn', href: '#/manutencao' }, st.lang === 'pt' ? 'Ver pendências' : 'Ver pendientes'), h('a', { class: 'btn ghost', href: '#/vistoria' }, st.lang === 'pt' ? 'Nova vistoria' : 'Nueva revisión'))));
       window.scrollTo(0, 0);
     } catch (e) { msg.replaceChildren(alert('bad', e.message)); syncSend(); msg.scrollIntoView({ block: 'center' }); }
   });
   draw();
   return root;
+}
+
+/** Ecrã «continuar o rascunho?» antes do formulário. */
+function draftChoice(s, d, onpick) {
+  const L = (d.st?.lang ?? C.mem.vLang) === 'es' ? 1 : 0, w = L ? WZ.es : WZ.pt, at = new Date(d.at);
+  const when = `${dateLabel(`${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`)} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  return h('div', { class: 'panel vdraft' }, h('h1', s.house.name), h('p', w.draft(when)),
+    h('div', { class: 'mbtns' }, h('button', { type: 'button', class: 'btn pri mbig', onclick: () => onpick(true) }, w.cont),
+      h('button', { type: 'button', class: 'btn mbig', onclick: () => onpick(false) }, w.restart)));
 }
 
 // ---------- relatório PDF (janela com o mesmo aspeto da folha da Fonsat; imprimir → «Guardar como PDF») ----------
