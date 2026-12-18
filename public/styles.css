@@ -681,3 +681,10 @@ canvas.msign{display:block;width:100%;max-width:600px;aspect-ratio:3/1;border:1p
   .vist .head .acts{width:100%;justify-content:space-between}
 }
 .vist div.f,.mform div.f{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--mut);font-weight:500}
+/* manutenção: uma só fila de filtros */
+.mtbar{flex-wrap:nowrap}.mtbar .grow{min-width:160px}
+.mtfilt>summary.on{border-color:var(--acc);color:var(--acc)}
+.mtcount{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--acc);color:var(--acc-ink);font-size:11px;font-weight:700;display:grid;place-items:center}
+.menu-pop.mtpop{min-width:250px;padding:12px;gap:10px}.mtpop select{width:100%}
+.menu-pop .mtclear{justify-content:center;color:var(--acc);font-weight:600}
+@media (max-width:900px){.mtbar{flex-wrap:wrap}}

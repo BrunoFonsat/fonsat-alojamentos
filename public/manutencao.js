@@ -81,11 +81,10 @@ export function viewMaint() {
       C.kpi('Tempo médio de resolução', avg == null ? '—' : `${num(avg, 1)} dias`, 'da ocorrência à resolução'),
       C.kpi('Gasto em manutenção', eur(spent, 0), noCost ? `${noCost} tratada(s) sem valor indicado` : 'nas pendências tratadas', 'main'),
       C.kpi('Vistorias', String(insp.length), insp[0] ? `última a ${dateLabel(insp[0].visit_date)}` : 'nenhuma no período'));
-    const delSel = C.seesAll() ? h('select', { 'aria-label': 'Delegação', onchange: (e) => { mem.mtDel = e.target.value; remember(); draw(); } },
-      h('option', { value: '' }, 'Todas as delegações'), C.D().delegations.map(([k, l]) => h('option', { value: k, selected: mem.mtDel === k }, l))) : null;
-    const top = h('div', { class: 'toolbar' }, C.seg([['pend', 'Pendências', 'list'], ['vist', 'Vistorias', 'check']], mem.mtTab, (v) => { mem.mtTab = v; remember(); draw(); }),
-      C.seg(PERIODS.map(([k, l]) => [k, l]), mem.mtPer, (v) => { mem.mtPer = v; remember(); draw(); }), delSel);
-    body.replaceChildren(kpis, top, mem.mtTab === 'vist' ? inspList(insp) : issueList(vis, from));
+    // separadores sublinhados; por baixo uma só fila (estado, pesquisa e «Filtros» com período, delegação e origem)
+    const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['pend', `Pendências${open.length ? ` (${open.length})` : ''}`], ['vist', 'Vistorias']].map(([k, l]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(mem.mtTab === k), onclick: () => { mem.mtTab = k; remember(); draw(); } }, l)));
+    body.replaceChildren(kpis, tabs, mem.mtTab === 'vist' ? inspList(insp) : issueList(vis, from));
   };
   const issueList = (vis, from) => {
     const q = mem.mtQ.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -98,10 +97,10 @@ export function viewMaint() {
     if (mem.mtSt === 'abertas') rows = [...rows].sort((a, b) => (overdue(b) - overdue(a)) || ((a.priority === 'urgente' ? 0 : 1) - (b.priority === 'urgente' ? 0 : 1)) || a.occurred_on.localeCompare(b.occurred_on));
     const search = h('input', { type: 'search', placeholder: 'Procurar alojamento ou problema…', value: mem.mtQ, 'aria-label': 'Procurar' });
     search.addEventListener('input', () => { mem.mtQ = search.value; remember(); const pos = search.selectionStart; draw(); const s2 = body.querySelector('input[type=search]'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
-    const bar = h('div', { class: 'toolbar' },
-      C.seg([['abertas', `Por resolver (${counts.abertas})`], ['tratadas', `Tratadas (${counts.tratadas})`], ['anuladas', `Anuladas (${counts.anuladas})`], ['todas', 'Todas']], mem.mtSt, (v) => { mem.mtSt = v; remember(); draw(); }),
-      h('select', { 'aria-label': 'Origem', onchange: (e) => { mem.mtSrc = e.target.value; remember(); draw(); } }, h('option', { value: '' }, 'Todas as origens'), Object.entries(SRC).map(([k, l]) => h('option', { value: k, selected: mem.mtSrc === k }, l))),
-      h('div', { class: 'grow' }, C.icon('search'), search));
+    const n = (x) => (x ? ` (${x})` : '');
+    const bar = h('div', { class: 'toolbar mtbar' },
+      C.seg([['abertas', `Por resolver${n(counts.abertas)}`], ['tratadas', `Tratadas${n(counts.tratadas)}`], ['anuladas', `Anuladas${n(counts.anuladas)}`], ['todas', 'Todas']], mem.mtSt, (v) => { mem.mtSt = v; remember(); draw(); }),
+      h('div', { class: 'grow' }, C.icon('search'), search), filters(true));
     if (!rows.length) return h('div', bar, h('div', { class: 'panel muted' }, mem.mtSt === 'abertas' ? 'Nenhuma pendência por resolver. ✓' : 'Nada neste período.'));
     return h('div', bar, table(['Data', 'Alojamento', 'Problema', 'Origem', 'Prioridade', 'Prazo', 'Estado'], rows.map((i) => {
       const late = overdue(i);
@@ -115,11 +114,27 @@ export function viewMaint() {
     })));
   };
   const inspList = (list) => {
-    if (!list.length) return h('div', { class: 'panel muted' }, 'Nenhuma vistoria neste período.');
-    return table(['Data', 'Alojamento', 'Supervisor', 'Estado geral', { t: 'Pendências criadas', n: true }, ''], list.map((s) => h('tr',
+    const bar = h('div', { class: 'toolbar mtbar' }, h('span', { class: 'muted grow' }, `${list.length} vistoria(s) · ${PERIODS.find(([k]) => k === mem.mtPer)[1].toLowerCase()}`), filters(false));
+    if (!list.length) return h('div', bar, h('div', { class: 'panel muted' }, 'Nenhuma vistoria neste período.'));
+    return h('div', bar, table(['Data', 'Alojamento', 'Supervisor', 'Estado geral', { t: 'Pendências criadas', n: true }, ''], list.map((s) => h('tr',
       td(dateLabel(s.visit_date)), td(h('b', houseName(s.house_id))), td(s.supervisor),
       td(C.chip(s.general === 'ok' ? 's-ok' : s.general === 'urgente' ? 'bad' : 'warn', GENERAL[s.general][0])), td(String(s.created), true),
-      td(h('button', { class: 'btn sm', type: 'button', onclick: () => inspectionPdf(s.id) }, C.icon('download'), 'PDF')))));
+      td(h('button', { class: 'btn sm', type: 'button', onclick: () => inspectionPdf(s.id) }, C.icon('download'), 'PDF'))))));
+  };
+  /** Botão «Filtros» (período, delegação e, nas pendências, origem); mostra quantos estão fora do habitual e fica aberto enquanto se escolhe. */
+  let filtOpen = false;
+  const filters = (withSrc) => {
+    const active = (mem.mtPer !== 'a') + !!mem.mtDel + (withSrc && !!mem.mtSrc);
+    const sel = (label, opts, val, set) => h('label', { class: 'f' }, label, h('select', { onchange: (e) => { set(e.target.value); remember(); draw(); } }, opts.map(([k, l]) => h('option', { value: k, selected: val === k }, l))));
+    const d = h('details', { class: 'menu mtfilt', open: filtOpen },
+      h('summary', { class: `btn${active ? ' on' : ''}`, 'aria-haspopup': 'dialog' }, C.icon('list'), 'Filtros', active ? h('span', { class: 'mtcount' }, String(active)) : null, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+      h('div', { class: 'menu-pop mtpop' },
+        sel('Período', PERIODS, mem.mtPer, (v) => { mem.mtPer = v; }),
+        C.seesAll() ? sel('Delegação', [['', 'Todas as delegações'], ...C.D().delegations], mem.mtDel, (v) => { mem.mtDel = v; }) : null,
+        withSrc ? sel('Origem', [['', 'Todas as origens'], ...Object.entries(SRC)], mem.mtSrc, (v) => { mem.mtSrc = v; }) : null,
+        active ? h('button', { type: 'button', class: 'mtclear', onclick: () => { mem.mtPer = 'a'; mem.mtDel = ''; mem.mtSrc = ''; remember(); draw(); } }, 'Limpar filtros') : null));
+    d.addEventListener('toggle', () => { filtOpen = d.open; });
+    return d;
   };
   const node = h('div',
     h('div', { class: 'head' },
