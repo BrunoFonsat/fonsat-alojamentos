@@ -300,12 +300,16 @@ const WZ = {
     review: 'Rever e assinar', missing: (n) => `falta${n === 1 ? '' : 'm'} ${n}`, probs: (n) => `${n} problema${n === 1 ? '' : 's'}`, go: 'Ir', allDone: 'Todos os pontos estão respondidos.',
     sum: 'Resumo', signBtn: 'Assinar', signAgain: 'Assinar de novo', signTitle: 'Assine com o dedo dentro do quadro', signRotate: 'Dica: rode o telemóvel para ter mais espaço.',
     cancel: 'Cancelar', confirm: 'Confirmar assinatura', draft: (d) => `Há uma vistoria por acabar neste alojamento, guardada ${d}.`, cont: 'Continuar onde parei', restart: 'Começar de novo',
-    savedNote: 'O que preencher fica guardado neste aparelho até enviar, mesmo que feche a página.', needAll: 'Responda a todos os pontos antes de enviar.', exit: 'Sair', signed: 'Assinado', none: 'Sem nada a registar' },
+    savedNote: 'O que preencher fica guardado neste aparelho até enviar, mesmo que feche a página.', needAll: 'Responda a todos os pontos antes de enviar.', exit: 'Sair', signed: 'Assinado', none: 'Sem nada a registar',
+    occReg: (n) => `No sistema: ${n} pessoa${n === 1 ? '' : 's'} registada${n === 1 ? '' : 's'} hoje.`, occDiff: (r, c) => `Contou ${c}, mas no sistema ${r === 1 ? 'está 1 pessoa registada' : `estão ${r} pessoas registadas`}. Confirme a contagem; se estiver certa, é preciso corrigir as entradas/saídas no sistema.`,
+    occRow: 'Ocupantes', occSum: (r, c) => `registados ${r} · contados ${c}` },
   es: { of: (n, t) => `Paso ${n} de ${t}`, prev: 'Anterior', next: 'Siguiente', allOk: 'Todo bien en esta sección', count: (a, t) => `${a} de ${t}`,
     review: 'Revisar y firmar', missing: (n) => `falta${n === 1 ? '' : 'n'} ${n}`, probs: (n) => `${n} problema${n === 1 ? '' : 's'}`, go: 'Ir', allDone: 'Todos los puntos están respondidos.',
     sum: 'Resumen', signBtn: 'Firmar', signAgain: 'Firmar de nuevo', signTitle: 'Firme con el dedo dentro del recuadro', signRotate: 'Consejo: gire el móvil para tener más espacio.',
     cancel: 'Cancelar', confirm: 'Confirmar firma', draft: (d) => `Hay una revisión sin terminar en este alojamiento, guardada ${d}.`, cont: 'Seguir donde lo dejé', restart: 'Empezar de nuevo',
-    savedNote: 'Lo que rellene queda guardado en este dispositivo hasta enviarlo, aunque cierre la página.', needAll: 'Responda a todos los puntos antes de enviar.', exit: 'Salir', signed: 'Firmado', none: 'Nada que registrar' },
+    savedNote: 'Lo que rellene queda guardado en este dispositivo hasta enviarlo, aunque cierre la página.', needAll: 'Responda a todos los puntos antes de enviar.', exit: 'Salir', signed: 'Firmado', none: 'Nada que registrar',
+    occReg: (n) => `En el sistema: ${n} persona${n === 1 ? '' : 's'} registrada${n === 1 ? '' : 's'} hoy.`, occDiff: (r, c) => `Ha contado ${c}, pero en el sistema hay ${r} persona${r === 1 ? '' : 's'} registrada${r === 1 ? '' : 's'}. Confirme el recuento; si es correcto, hay que corregir las entradas/salidas en el sistema.`,
+    occRow: 'Ocupantes', occSum: (r, c) => `registrados ${r} · contados ${c}` },
 };
 
 // rascunho da vistoria guardado no aparelho (IndexedDB: cabe com as fotos; apaga-se ao enviar ou ao fim de 7 dias)
@@ -364,6 +368,12 @@ function form(s, draft = null) {
   const phone = h('input', { type: 'tel', maxlength: 40, value: s.manager?.phone ?? '' });
   const recv = h('input', { type: 'text', maxlength: 120 });
   const fields = { sup, vdate, occ, mgr, phone, recv };
+  /** Contagem da vistoria diferente das pessoas registadas hoje: só um aviso na vistoria (não cria pendência). */
+  const occDiff = () => occ.value.trim() !== '' && Number(occ.value) !== s.occupants;
+  const occWarn = h('div', { class: 'voccw', 'aria-live': 'polite' });
+  const drawOcc = () => { const w = WZ[st.lang]; occ.classList.toggle('bad', occDiff());
+    occWarn.className = `voccw${occDiff() ? ' bad' : ''}`; occWarn.textContent = occDiff() ? `⚠ ${w.occDiff(s.occupants, Number(occ.value))}` : w.occReg(s.occupants); };
+  occ.addEventListener('input', drawOcc);
   if (draft) { // retoma o rascunho (só o que ainda faz sentido: pendências que continuam abertas)
     const open = new Set(s.open.map((i) => String(i.id)));
     Object.assign(st, draft.st);
@@ -410,6 +420,7 @@ function form(s, draft = null) {
     const t = TXT[st.lang], w = WZ[st.lang], L = st.lang === 'pt' ? 0 : 1;
     const S = steps(); st.step = Math.min(st.step, S.length - 1); const cur = S[st.step];
     if (!st.seen.includes(cur.id)) st.seen.push(cur.id);
+    drawOcc();
     const tg = (val, opts, onpick) => h('div', { class: 'mtg', role: 'group' }, opts.map(([v, l, cls]) => h('button', { type: 'button', class: cls ?? '', 'aria-pressed': String(val === v), onclick: () => onpick(v) }, l)));
     const secHead = (title, extra) => h('div', { class: 'vsech' }, h('h2', title), extra ?? null);
     const counter = (x) => (x.total ? h('span', { class: `vcount ${x.state()}` }, w.count(x.done(), x.total)) : null);
@@ -418,7 +429,7 @@ function form(s, draft = null) {
       body = h('section', { class: 'panel vsec' }, secHead(t.data), h('p', { class: 'muted small' }, t.intro),
         h('div', { class: 'vgrid' },
           h('label', { class: 'f' }, t.sup, sup), h('label', { class: 'f' }, t.date, vdate),
-          h('div', { class: 'f' }, h('span', t.kind), tg(st.kind, [['piso', t.piso], ['hotel', t.hotel]], (v) => { st.kind = v; draw(); })), h('label', { class: 'f' }, t.occ, occ),
+          h('div', { class: 'f vkind' }, h('span', t.kind), tg(st.kind, [['piso', t.piso], ['hotel', t.hotel]], (v) => { st.kind = v; draw(); })), h('label', { class: 'f' }, t.occ, occ, occWarn),
           h('label', { class: 'f' }, t.mgr, mgr), h('label', { class: 'f' }, t.phone, phone)),
         h('p', { class: 'vnote' }, C.icon('check'), w.savedNote));
     } else if (cur.id === 'pend') {
@@ -477,7 +488,8 @@ function form(s, draft = null) {
           h('button', { type: 'button', class: 'btn sm ghost', onclick: () => go(n) }, miss ? w.go : '✎'));
       });
       body = h('div', { class: 'vend' },
-        h('section', { class: 'panel vsec' }, secHead(w.sum), h('ul', { class: 'vsum' }, rows), allAnswered() ? h('p', { class: 'vnote' }, C.icon('check'), w.allDone) : null),
+        h('section', { class: 'panel vsec' }, secHead(w.sum), h('ul', { class: 'vsum' }, occDiff() ? h('li', { class: 'miss' }, h('span', { class: 'vsn' }, w.occRow), h('span', { class: 'vss' }, w.occSum(s.occupants, Number(occ.value))),
+          h('button', { type: 'button', class: 'btn sm ghost', onclick: () => go(0) }, '✎')) : null, rows), allAnswered() ? h('p', { class: 'vnote' }, C.icon('check'), w.allDone) : null),
         h('section', { class: 'panel vsec' }, secHead(t.general), genHelp, genBox),
         h('section', { class: 'panel vsec' }, secHead(t.sign),
           st.sign ? h('div', { class: 'vsigned' }, h('img', { src: st.sign, alt: w.signed }), h('div', { class: 'muted small' }, `${w.signed} · ${sup.value}`)) : null,

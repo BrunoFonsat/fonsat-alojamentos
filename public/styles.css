@@ -749,3 +749,8 @@ canvas.vsigncv{position:absolute;inset:0;width:100%;height:100%;touch-action:non
 }
 @media (min-width:700px){.vwiz .vitem{grid-template-columns:1fr auto}.vwiz .vitem .mtg{width:auto}.vwiz .mtg button{min-width:96px}}
 .vwiz .mpick>.btn{min-height:44px;padding:8px 16px;font-size:15px}
+/* vistoria: tipo (Apartamento/Hotel) a toda a largura; aviso de ocupantes diferentes dos registados */
+.vkind .mtg{display:flex;width:100%}.vkind .mtg button{flex:1;min-height:50px;font-size:16px}
+.voccw{font-size:13px;color:var(--mut);font-weight:400;line-height:1.35}
+.voccw.bad{color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn);border-radius:8px;padding:8px 10px;font-weight:600}
+.vist input.bad{border-color:var(--warn);box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 25%,transparent)}
