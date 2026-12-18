@@ -2668,16 +2668,32 @@ function fuelBody(d, reload, openRoute) {
       })) : h('p', { class: 'muted' }, 'Todos os cartões com abastecimentos neste período estão associados.'));
   }
   if (mem.fuTab === 'cartoes') {
+    // pesquisa: filtra as linhas enquanto se escreve (cartão, letra, 4 últimos dígitos, tipo, matrícula ou pessoa), sem redesenhar a página
+    const key = (t) => plain(t).replace(/[\s.·-]/g, '');
+    const found = [];
+    const cnt = h('span', { class: 'small muted', 'aria-live': 'polite' });
+    const filter = () => {
+      const words = plain(q.value).split(/\s+/).filter(Boolean).map(key);
+      let n = 0;
+      for (const [tr, more, txt] of found) { const ok = words.every((w) => txt.includes(w)); tr.hidden = !ok; if (!ok) more.hidden = true; if (ok) n++; }
+      cnt.textContent = words.length ? `${n} de ${found.length} cartões` : '';
+    };
+    const q = h('input', { type: 'search', value: mem.fuCardQ ?? '', placeholder: 'Pesquisar cartão, matrícula ou pessoa', 'aria-label': 'Pesquisar cartões de combustível', style: 'width:min(320px,100%)',
+      oninput: () => { mem.fuCardQ = q.value; remember(); filter(); } });
+    add(h('div', { class: 'toolbar' }, q, cnt));
     add(h('p', { class: 'muted small' }, 'Cartões com matrícula ficam associados ao próprio carro. Genéricos e administrativos: associação por data (histórico). «Alterar» acrescenta uma nova associação a partir da data escolhida; as anteriores continuam a valer para o passado.'),
       table(['Cartão', 'Tipo', 'Associação atual', { t: 'Abastec.', n: true }, { t: 'Litros', n: true }, { t: '€', n: true }, { t: 'Alertas', n: true }, ''], d.cards.map((c) => {
         const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 8 },
           [c.kind === 'matricula' ? h('p', { class: 'small muted' }, 'Cartão com a matrícula do carro: sem associação, conta para esse carro. Associe só se for usado noutra viatura (ex.: carro de funcionário).') : null, linkForm(c.label),
             linkHist(c)]));
-        return [h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
+        const tr = h('tr', h('td', h('b', cardName(c.label))), td(FU_KIND[c.kind]),
           h('td', c.kind === 'matricula' && !c.current ? h('span', { class: 'muted' }, 'o próprio carro') : c.current ? [h('b', c.current.plate || c.current.person || d.linkTypes[c.current.type]), c.current.plate && c.current.person ? h('span', ` + ${c.current.person}`) : null, ' ', h('span', { class: 'muted small' }, `${c.current.plate ? d.linkTypes[c.current.type] + ' · ' : ''}desde ${dateLabel(c.current.since)}`)] : chip('warn', 'por associar')),
           td(String(c.n), true), td(num(c.litres, 0), true), td(eur(c.amount, 0), true), h('td', { class: 'n' }, c.alerts ? chip('bad', String(c.alerts)) : '0'),
-          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar'))), more];
+          h('td', h('button', { class: 'btn sm', type: 'button', onclick: () => { more.hidden = !more.hidden; } }, 'Alterar')));
+        found.push([tr, more, key([c.label, cardName(c.label), c.alias, FU_KIND[c.kind], c.current?.plate, c.current?.person, c.current && d.linkTypes[c.current.type], ...c.links.flatMap((l) => [l.plate, l.person])].filter(Boolean).join(' '))]);
+        return [tr, more];
       }).flat()));
+    filter();
   }
   if (mem.fuTab === 'admin') {
     const rows = R.filter((r) => r.kind === 'administrativo');
