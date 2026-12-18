@@ -1820,16 +1820,16 @@ function fvPainel(pane, d, V, D2, NC, stopped, withL, kmL, lL, from, to) {
   const fuelV = h('span', '…'), fuelS = h('span', 'extratos de combustível');
   fvCompare(from, to).then((c) => {
     if (!c) return;
-    const lbl = monthShort(new Date(c.prevFrom));
+    const lbl = c.lbl;
     const put = (el, a, b, worseUp) => {
       if (a == null || b == null || !b) return;
       const pc = Math.round(((a - b) / b) * 100), up = pc > 0;
       el.className = `kdelta ${pc === 0 ? 'eq' : worseUp == null ? 'neu' : up === worseUp ? 'worse' : 'better'}`;
       el.textContent = `${pc === 0 ? '=' : up ? '▲' : '▼'} ${Math.abs(pc)}% vs ${lbl}`;
-      el.title = `Mesmo período do mês anterior: ${num(b, 0)}`;
+      el.title = `Período anterior (${new Date(c.prevFrom).toLocaleDateString("pt-PT")} – ${new Date(+new Date(c.prevTo) - 1).toLocaleDateString("pt-PT")}): ${num(b, 0)}`;
     };
     const P = c.prev.tripsComplete ? c.prev : null;
-    put(dl.moved, c.cur.moved, P?.moved, null); put(dl.km, c.cur.km, P?.km, null); put(dl.drivers, c.cur.drivers, P?.drivers, null); put(dl.noCard, c.cur.noCard, P?.noCard, true);
+    put(dl.moved, c.cur.moved, P?.moved, false); put(dl.km, c.cur.km, P?.km, null); put(dl.drivers, c.cur.drivers, P?.drivers, null); put(dl.noCard, c.cur.noCard, P?.noCard, true);
     if (c.cur.fuel) { fuelV.textContent = eur(c.cur.fuel.net, 0); fuelS.textContent = `${num(c.cur.fuel.litres, 0)} L · com IVA ${eur(c.cur.fuel.gross, 0)}`; put(dl.fuel, c.cur.fuel.net, c.prev.fuel?.net, true); }
     else { fuelV.textContent = '—'; fuelS.textContent = 'sem extrato importado deste período'; }
   });
@@ -1893,12 +1893,20 @@ const MONTHS_SHORT = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'a
 const monthShort = (d) => MONTHS_SHORT[d.getMonth()];
 /** A mesma data um mês antes (dia limitado ao fim do mês: 31/03 → 28/02). */
 const monthBack = (d) => { const y = d.getFullYear(), m = d.getMonth() - 1, last = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(d.getDate(), last), d.getHours(), d.getMinutes(), d.getSeconds()); };
-/** Período atual vs o mesmo período no mês anterior (mês fechado → mês anterior inteiro). */
+/** Período atual vs o período anterior do mesmo tamanho: até um mês → o mesmo período no mês anterior; N meses fechados → os N meses antes;
+ *  «Este ano» → o mesmo troço do ano passado; outros períodos longos → o mesmo número de dias antes. Sem dados completos o cartão não mostra a variação. */
 async function fvCompare(from, to) {
   const whole = from.getDate() === 1 && from.getHours() === 0 && to.getDate() === 1 && to.getHours() === 0 && +to - +from > 27 * 864e5;
-  if (!whole && +to - +from > 32 * 864e5) return null; // períodos longos (ano, 12 meses): sem «vs mês anterior»
-  const pfrom = monthBack(from), pto = whole ? new Date(from) : monthBack(to);
-  try { return await api('GET', `/api/frota/comparar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&pfrom=${encodeURIComponent(pfrom.toISOString())}&pto=${encodeURIComponent(pto.toISOString())}`); }
+  const len = +to - +from;
+  let pfrom, pto, lbl;
+  if (whole) {
+    const n = (to.getFullYear() * 12 + to.getMonth()) - (from.getFullYear() * 12 + from.getMonth());
+    pfrom = new Date(from.getFullYear(), from.getMonth() - n, 1); pto = new Date(from);
+    lbl = n === 1 ? monthShort(pfrom) : `${monthShort(pfrom)}–${monthShort(new Date(from.getFullYear(), from.getMonth() - 1, 1))}`;
+  } else if (len <= 32 * 864e5) { pfrom = monthBack(from); pto = monthBack(to); lbl = monthShort(pfrom); }
+  else if (mem.fvDays === 'a') { pfrom = new Date(from.getFullYear() - 1, 0, 1); pto = new Date(to.getFullYear() - 1, to.getMonth(), to.getDate(), to.getHours(), to.getMinutes()); lbl = String(from.getFullYear() - 1); }
+  else { pfrom = new Date(+from - len); pto = new Date(from); lbl = 'período anterior'; }
+  try { const r = await api('GET', `/api/frota/comparar?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&pfrom=${encodeURIComponent(pfrom.toISOString())}&pto=${encodeURIComponent(pto.toISOString())}`); r.lbl = lbl; return r; }
   catch { return null; }
 }
 /** Contagens dos alertas ligados (pede quilometragem e combustível se ainda não estiverem em memória). */
