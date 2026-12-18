@@ -8,6 +8,7 @@ import { contractReader, readFailure, CONTRACT_MIMES, CONTRACT_MAX_BYTES } from 
 import { fleetStatus, useFleetStore } from './cartrack.js';
 import { fleetSummary, fleetRoute, fleetCompare, fleetBorders, borderRoutes, kmRules, kmReport, saveKmRule, deleteKmRule, handleKmAlert } from './frota.js';
 import { alertConfig, saveAlertConfig } from './alertas.js';
+import { driversData, driverPhotoSource, saveDriverPhoto } from './condutores.js';
 import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
 import { officePlan, officeApply } from './escritorio.js';
 import { importCepsa, fuelReport, linkCard, unlinkCard, nameCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
@@ -1312,6 +1313,17 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         if (m === 'POST' && p === '/api/frota/combustivel/cartao/nome') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao/nome', await readJson(req), (b) => nameCard(db, b)));
         if (m === 'POST' && p === '/api/frota/combustivel/cartao/apagar') return send(res, 200, await fleetDo(u, '/api/frota/combustivel/cartao/apagar', await readJson(req), (b) => unlinkCard(db, b)));
       } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 500, e.message); }
+      throw new HttpError(404, 'Não encontrado.');
+    }
+    // condutores e chaves de identificação (Cartrack): master e gestores
+    if (p === '/api/frota/condutores' || p.startsWith('/api/frota/condutores/')) {
+      if (!isGestor(u)) throw new HttpError(404, 'Não encontrado.');
+      const mm = p.match(/^\/api\/frota\/condutores\/([A-Za-z0-9_-]{1,64})\/(foto|foto-cartrack)$/);
+      try {
+        if (m === 'GET' && p === '/api/frota/condutores') return send(res, 200, await driversData(db, Object.fromEntries(u0.searchParams)));
+        if (m === 'GET' && mm?.[2] === 'foto-cartrack') return send(res, 200, await driverPhotoSource(db, mm[1]));
+        if (m === 'POST' && mm?.[2] === 'foto') return send(res, 200, await saveDriverPhoto(db, mm[1], await readJson(req)));
+      } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(e.status || 502, e.message); }
       throw new HttpError(404, 'Não encontrado.');
     }
     if (m === 'GET' && p === '/api/frota/fronteiras/rotas') {

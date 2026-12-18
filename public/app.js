@@ -1115,7 +1115,7 @@ const fleetKey = (v) => { const t = [v.plate, String(v.plate ?? '').replace(/[^A
   return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
 const fleetMatch = (v, q) => q.split(/\s+/).filter(Boolean).every((w) => fleetKey(v).includes(w));
 const fleetIconHtml = (v, st, old) => `<div class="car c-${st}${old ? ' old' : ''}" title="${escHtml(`${v.plate} · ${FLEET_ST[st]}`)}">`
-  + (st === 'move' && v.bearing != null ? '<span class="dir"></span>' : '')
+  + (v.bearing != null ? '<span class="dir"></span>' : '')
   + `<span class="cic">${v.kind === 'van' ? VAN_SVG : CAR_SVG}</span><span class="cpl">${escHtml(v.plate || v.name || '?')}</span></div>`;
 function fleetPopup(v) {
   const st = fleetState(v), t = fleetTime(v.at), old = t && Date.now() - t > 24 * 3600 * 1000;
@@ -1229,7 +1229,7 @@ function fleetLayer(m, ui, houses) {
   apply();
 }
 
-// ---------- postos Cepsa / Moeve (lista pública do OpenStreetMap, em public/postos-moeve.json) ----------
+// ---------- postos Cepsa / Moeve (listas oficiais DGEG + Geoportal de Gasolineras, em public/postos-moeve.json; atualizar com scripts/atualizar-postos.js) ----------
 let postosData = null;
 const POSTO_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M2 21h13M3 10h11M14 8h3l3 3v7a1.5 1.5 0 0 1-3 0v-4h-3"/></svg>';
 function postosLayer(m, chk, onCount) {
@@ -1272,7 +1272,7 @@ function viewMap() {
   // ao entrar no mapa: tudo ligado (viaturas, alojamentos e postos); o botão «Viaturas» do Painel abre só as viaturas
   if (lastRoute !== 'mapa') {
     const onlyV = mem.mapOnly === 'v';
-    Object.assign(mem, { fleetOn: true, housesOn: !onlyV, postosOn: !onlyV, mapOnly: '', mapOpen: {} }); remember();
+    Object.assign(mem, { fleetOn: true, housesOn: !onlyV, postosOn: !onlyV, mapOnly: '', mapOpen: {}, mapFull: false }); remember();
   }
   const del = seesAll() ? mem.mapDel : user.delegation;
   const scope = D.houses.filter((x) => !del || x.delegation === del);
@@ -1324,7 +1324,7 @@ function viewMap() {
   const cardV = fleetOk ? card('mc-v', 'truck', 'Viaturas', nV, togV, h('div', { class: 'mcf' }, h('div', { class: 'fleetsearch' }, vq, vres), vst), vInfo) : null;
   const cardH = card('mc-h', 'home', 'Alojamentos', nH, togH, h('div', { class: 'mcf' }, hq,
     sel('mapState', [['ativas', 'Ativos'], ['inativas', 'Inativos'], ['todas', 'Ativos e inativos']], 'Estado'), sel('mapOcc', MAP_OCC, 'Ocupação')));
-  const cardP = card('mc-p', 'fuel', 'Postos Cepsa / Moeve', nP, togP, h('div', { class: 'small muted' }, 'Portugal e Espanha · lista pública do OpenStreetMap'));
+  const cardP = card('mc-p', 'fuel', 'Postos Cepsa / Moeve', nP, togP, h('div', { class: 'small muted' }, 'Portugal e Espanha · listas oficiais (DGEG e Ministerio)'));
   // legenda (por cima do mapa, abre e fecha)
   const legend = h('details', { class: 'mlegend' }, h('summary', 'Legenda'),
     h('div', { class: 'mlg' },
@@ -1339,11 +1339,18 @@ function viewMap() {
     if (!del) m.fitBounds(IBERIA);
     m.zoomControl.setPosition('bottomright');
     // ecrã inteiro + legenda, por cima do mapa
-    const Ctl = L.Control.extend({ onAdd: () => { const d = h('div', { class: 'leaflet-bar mfs' }, h('a', { href: '#', role: 'button', title: 'Ecrã inteiro', 'aria-label': 'Ecrã inteiro', onclick: (e) => { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen(); else wrap.requestFullscreen?.(); } }, '⛶')); L.DomEvent.disableClickPropagation(d); return d; } });
-    new Ctl({ position: 'topright' }).addTo(m);
+    // seta: esconde o topo (título, filtros, cartões) e a lateral da aplicação — o mapa fica com a janela toda; outra vez volta ao normal
+    const full = (on) => {
+      mem.mapFull = on; remember(); document.body.classList.toggle('mapfull', on);
+      fb.textContent = on ? '⇲' : '⇱'; fb.title = on ? 'Mostrar as informações (o mapa encolhe)' : 'Esconder as informações (mapa na janela toda)'; fb.setAttribute('aria-label', fb.title); fb.setAttribute('aria-pressed', String(on));
+      setTimeout(() => m.invalidateSize(), 60);
+    };
+    const fb = h('a', { href: '#', role: 'button', class: 'mfull', onclick: (e) => { e.preventDefault(); full(!mem.mapFull); } });
+    const Ctl = L.Control.extend({ onAdd: () => { const d = h('div', { class: 'leaflet-bar mfs' }, fb); L.DomEvent.disableClickPropagation(d); return d; } });
+    new Ctl({ position: 'topleft' }).addTo(m);
+    full(!!mem.mapFull);
     const Lg = L.Control.extend({ onAdd: () => { L.DomEvent.disableClickPropagation(legend); L.DomEvent.disableScrollPropagation(legend); return legend; } });
     new Lg({ position: 'topright' }).addTo(m);
-    document.addEventListener('fullscreenchange', () => setTimeout(() => m.invalidateSize(), 50));
     const group = pinGroup().addTo(m);
     const closePanel = () => { panel.hidden = true; wrap.classList.remove('open'); m.invalidateSize(); };
     // clique num grupo: o mapa aproxima-se e abre ao lado a lista das casas desse grupo
@@ -1443,7 +1450,7 @@ const fmt1 = (x) => (x == null ? '—' : num(x, 1));
 const speedCls = (mx) => (mx >= 140 ? ' fvbad' : mx >= 120 ? ' fvwarn' : '');
 
 // Página própria com lateral própria (#/rastreioviaturas/<secção>); «← Alojamentos» no topo volta à app.
-const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Motoristas', 'users'],
+const FV_SECS = [['painel', 'Painel', 'grid'], ['alertas', 'Alertas', 'alert'], ['viaturas', 'Viaturas', 'truck'], ['motoristas', 'Condutores', 'users'],
   ['combustivel', 'Combustível', 'fuel'], ['quilometragem', 'Quilometragem', 'gauge'], ['paradas', 'Paradas', 'pause'], ['semcartao', 'Viagens sem motorista', 'card'],
   ['rotas', 'Rotas', 'route'], ['configuracoes', 'Configurações', 'gear'], ['historico', 'Histórico', 'clock'], ['fronteiras', 'Fronteiras', 'flag']];
 const isFleetRoute = (route) => /^rastreioviaturas(\/|$)/.test(route);
@@ -1684,6 +1691,163 @@ function viewFleetPage(sec) {
   return page;
 }
 
+// ---------- Condutores (#/rastreioviaturas/motoristas): Condução · Condutores · Chaves de identificação ----------
+// Dados da Cartrack copiados para a BD (GET /api/frota/condutores; cópia nova se tiver mais de 6 h ou com «Atualizar»).
+let cdCache = null; // { at, data }
+const CD_TABS = [['conducao', 'Condução'], ['condutores', 'Condutores'], ['chaves', 'Chaves de identificação']];
+const TAG_ST = { ASSIGNED: ['Atribuída', 's-ok'], UNASSIGNED: ['Livre', ''], LOST: ['Perdida', 'bad'] };
+const cdDate = (s) => { const t = fleetTime(s); return t ? t.toLocaleDateString('pt-PT') : '—'; };
+/** Descrição da chave: «n.º 047» quando é número; senão o texto como está na Cartrack. */
+const tagNo = (s) => (/^\s*\d+\s*$/.test(String(s ?? '')) ? `n.º ${String(s).trim()}` : String(s ?? ''));
+const cdNum = (s) => { const m = String(s ?? '').match(/\d+/); return m ? Number(m[0]) : Infinity; };
+/** Validade da licença: caducada a vermelho, a menos de 60 dias a amarelo. */
+function licenseCell(end) {
+  if (!end) return h('span', { class: 'muted' }, '—');
+  const days = Math.floor((+new Date(`${end}T00:00:00`) - Date.now()) / 864e5), txt = new Date(`${end}T00:00:00`).toLocaleDateString('pt-PT');
+  return days < 0 ? chip('bad', `${txt} · caducada`) : days <= 60 ? chip('warn', `${txt} · faltam ${days} d`) : h('span', txt);
+}
+function cdAvatar(x, size = 34) {
+  const ini = x.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  return x.photo ? h('img', { class: 'cdav', src: x.photo, alt: '', width: size, height: size, style: `width:${size}px;height:${size}px` })
+    : h('span', { class: 'cdav ini', style: `width:${size}px;height:${size}px;font-size:${Math.round(size / 2.7)}px` }, ini || '?');
+}
+/** Reduz a foto original da Cartrack a uma miniatura JPEG quadrada (no navegador; o servidor não tem biblioteca de imagens). */
+async function cdThumb(src, size = 128) {
+  const img = new Image(); img.src = src; await img.decode();
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), s = Math.min(img.naturalWidth, img.naturalHeight);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, size, size);
+  g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+let cdPhotoRun = false;
+/** Importa em segundo plano as fotos novas ou alteradas (uma de cada vez, só com a página aberta). */
+async function cdPhotos(onEach) {
+  if (cdPhotoRun) return; cdPhotoRun = true;
+  try {
+    for (;;) {
+      const x = cdCache?.data.drivers.find((d) => d.photoPending && !d.photoFailed);
+      if (!x || !document.querySelector('.cdwrap')) break;
+      try {
+        const r = await api('GET', `/api/frota/condutores/${encodeURIComponent(x.id)}/foto-cartrack`);
+        if (r.src) { const thumb = await cdThumb(r.src); await api('POST', `/api/frota/condutores/${encodeURIComponent(x.id)}/foto`, { thumb, hash: r.hash }); x.photo = thumb; }
+        x.photoPending = false; onEach?.();
+      } catch { x.photoFailed = true; }
+    }
+  } finally { cdPhotoRun = false; }
+}
+/** Chaves de um condutor: atuais, perdidas e histórico. */
+function cdKeysOf(d, id) {
+  const tagOf = new Map(d.tags.map((t) => [t.id, t]));
+  const current = d.tags.filter((t) => t.driverId === id && t.status === 'ASSIGNED');
+  const lostMap = new Map();
+  for (const t of d.tags) if (t.driverId === id && t.status === 'LOST') lostMap.set(t.id, { tag: t.tag, description: t.description, at: t.to ?? t.from });
+  for (const r of d.history) if (r.driverId === id && r.lost) lostMap.set(r.tagId, { tag: tagOf.get(r.tagId)?.tag ?? r.tagId, description: r.description, at: r.to ?? r.from });
+  const hist = d.history.filter((r) => r.driverId === id).map((r) => ({ ...r, tag: tagOf.get(r.tagId)?.tag ?? r.tagId }));
+  return { current, lost: [...lostMap.values()], hist };
+}
+function cdDriverDialog(d, x) {
+  const K = cdKeysOf(d, x.id);
+  const row = (l, v) => h('div', { class: 'cdrow' }, h('span', { class: 'muted' }, l), h('span', v));
+  dialog(x.name, h('div', { class: 'cddlg' },
+    h('div', { class: 'cdhead' }, cdAvatar(x, 88), h('div',
+      h('b', { class: 'cdname' }, x.name), h('div', chip(x.active ? 's-ok' : '', x.active ? 'Condutor ativo' : 'Inativo')),
+      x.groups.length ? h('div', { class: 'muted small' }, x.groups.join(' · ')) : null)),
+    h('div', { class: 'cdrows' },
+      row('Telemóvel', x.phone ? h('a', { href: `tel:${x.phone.replace(/\s+/g, '')}` }, x.phone) : '—'),
+      row('N.º da licença', x.license || '—'), row('Validade da licença', licenseCell(x.licenseEnd))),
+    h('h3', { class: 'cdh3' }, 'Chaves atribuídas ', chip('', String(K.current.length))),
+    K.current.length ? h('ul', { class: 'cdkeys' }, K.current.map((t) => h('li', icon('card'), h('b', t.tag), t.description ? chip('s-ok', tagNo(t.description)) : null, h('span', { class: 'muted small' }, `desde ${cdDate(t.from)}`))))
+      : h('p', { class: 'muted small' }, 'Nenhuma chave atribuída neste momento.'),
+    h('h3', { class: 'cdh3 bad' }, 'Chaves perdidas ', chip(K.lost.length ? 'bad' : '', String(K.lost.length))),
+    K.lost.length ? h('ul', { class: 'cdkeys' }, K.lost.map((t) => h('li', icon('card'), h('b', t.tag), t.description ? chip('bad', tagNo(t.description)) : null, h('span', { class: 'muted small' }, t.at ? `em ${cdDate(t.at)}` : '')))) : null,
+    h('h3', { class: 'cdh3' }, 'Histórico de chaves'),
+    K.hist.length ? table(['Chave', 'N.º', 'Desde', 'Até', 'Estado'], K.hist.map((r) => h('tr',
+      td(r.tag), td(r.description || '—'), td(cdDate(r.from)), td(r.to ? cdDate(r.to) : '—'),
+      h('td', r.lost ? chip('bad', 'Perdida') : r.to ? chip('', 'Devolvida') : chip('s-ok', 'Atual')))))
+      : h('p', { class: 'muted small' }, d.histPending ? 'O histórico ainda está a ser copiado da Cartrack…' : 'Sem histórico na Cartrack.')));
+}
+/** Abas Condutores e Chaves de identificação. */
+function fvCondutores(kind) {
+  const list = h('div', h('p', { class: 'muted' }, 'A carregar da Cartrack… (a primeira vez pode demorar até 1 minuto)'));
+  const note = h('div', { 'aria-live': 'polite' });
+  const stamp = h('span', { class: 'small muted' });
+  const q = h('input', { type: 'search', class: 'cdq', value: mem.cdQ ?? '', placeholder: kind === 'chaves' ? 'Pesquisar chave, n.º interno ou condutor' : 'Pesquisar nome, telemóvel, chave ou grupo', 'aria-label': 'Pesquisar' });
+  const plain = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const filterBar = h('span');
+  let D = null;
+  const draw = () => {
+    if (!D || !list.isConnected) return;
+    const t = plain(q.value.trim());
+    const byId = new Map(D.drivers.map((x) => [x.id, x]));
+    if (kind === 'condutores') {
+      mem.cdSt ??= 'a';
+      const keysOf = new Map(); for (const k of D.tags) if (k.status === 'ASSIGNED' && k.driverId) { if (!keysOf.has(k.driverId)) keysOf.set(k.driverId, []); keysOf.get(k.driverId).push(k); }
+      const nAct = D.drivers.filter((x) => x.active).length;
+      filterBar.replaceChildren(seg([['a', `Ativos ${nAct}`], ['i', `Inativos ${D.drivers.length - nAct}`], ['t', `Todos ${D.drivers.length}`]], mem.cdSt, (v) => { mem.cdSt = v; remember(); draw(); }));
+      const rows = D.drivers.filter((x) => (mem.cdSt === 't' || (mem.cdSt === 'a') === x.active)
+        && (!t || t.split(/\s+/).every((w) => plain([x.name, x.phone, x.license, ...x.groups, ...(keysOf.get(x.id) ?? []).flatMap((k) => [k.tag, k.description])].join(' ')).includes(w))));
+      list.replaceChildren(rows.length ? h('div', { class: 'tw' }, h('table', { class: 'fvrank cdtbl' },
+        h('thead', h('tr', ...['', 'Condutor', 'Grupo', 'Telemóvel', 'Chave de identificação', 'Licença', 'Validade'].map((c) => h('th', { scope: 'col' }, c)))),
+        h('tbody', rows.map((x) => h('tr', { class: 'link', tabindex: 0, onclick: () => cdDriverDialog(D, x), onkeydown: (e) => { if (e.key === 'Enter') cdDriverDialog(D, x); } },
+          h('td', { class: 'cdavc' }, cdAvatar(x)),
+          h('td', h('b', x.name), x.active ? null : h('div', chip('', 'Inativo'))),
+          td(x.groups.join(', ') || '—'), td(x.phone || '—'),
+          h('td', (keysOf.get(x.id) ?? []).length ? (keysOf.get(x.id)).map((k) => h('div', { class: 'cdkey' }, h('span', { class: 'small mono' }, k.tag), k.description ? chip('s-ok', tagNo(k.description)) : null)) : h('span', { class: 'muted' }, '—')),
+          td(x.license || '—'), h('td', licenseCell(x.licenseEnd))))))) : h('p', { class: 'muted' }, 'Nenhum condutor com estes filtros.'));
+    } else {
+      mem.ckSt ??= '';
+      const cnt = (s) => D.tags.filter((k) => k.status === s).length;
+      filterBar.replaceChildren(seg([['', `Todas ${D.tags.length}`], ['ASSIGNED', `Atribuídas ${cnt('ASSIGNED')}`], ['UNASSIGNED', `Livres ${cnt('UNASSIGNED')}`], ['LOST', `Perdidas ${cnt('LOST')}`]], mem.ckSt, (v) => { mem.ckSt = v; remember(); draw(); }));
+      const rows = D.tags.filter((k) => (!mem.ckSt || k.status === mem.ckSt)
+        && (!t || t.split(/\s+/).every((w) => plain([k.tag, k.description, byId.get(k.driverId)?.name].join(' ')).includes(w))))
+        .sort((a, b) => cdNum(a.description) - cdNum(b.description) || a.tag.localeCompare(b.tag));
+      list.replaceChildren(rows.length ? h('div', { class: 'tw' }, h('table', { class: 'fvrank' },
+        h('thead', h('tr', ...['N.º interno', 'Chave de identificação', 'Estado', 'Condutor', 'Desde', 'Até'].map((c) => h('th', { scope: 'col' }, c)))),
+        h('tbody', rows.flatMap((k) => {
+          const drv = byId.get(k.driverId), [stl, stc] = TAG_ST[k.status] ?? [k.status ?? '—', ''];
+          const hist = D.history.filter((r) => r.tagId === k.id);
+          const more = h('tr', { class: 'fvmore', hidden: true }, h('td', { colspan: 6 }, hist.length
+            ? table(['Condutor', 'N.º', 'Desde', 'Até', 'Estado'], hist.map((r) => h('tr', td(r.name || '—'), td(r.description || '—'), td(cdDate(r.from)), td(r.to ? cdDate(r.to) : '—'),
+              h('td', r.lost ? chip('bad', 'Perdida') : r.to ? chip('', 'Devolvida') : chip('s-ok', 'Atual')))))
+            : h('span', { class: 'muted small' }, D.histPending ? 'Histórico ainda a copiar da Cartrack…' : 'Sem histórico na Cartrack.')));
+          return [h('tr', { class: `link${k.status === 'LOST' ? ' cdlost' : ''}`, 'aria-expanded': 'false', title: 'Clique para ver o histórico da chave', onclick: (e) => { more.hidden = !more.hidden; e.currentTarget.setAttribute('aria-expanded', String(!more.hidden)); } },
+            h('td', k.description ? h('b', k.description) : h('span', { class: 'muted' }, '—')), h('td', { class: 'mono small' }, k.tag), h('td', chip(stc, stl)),
+            h('td', drv ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); cdDriverDialog(D, drv); } }, drv.name) : h('span', { class: 'muted' }, k.status === 'ASSIGNED' ? '(condutor apagado)' : 'Não atribuída')),
+            td(k.from ? cdDate(k.from) : '—'), td(k.to ? cdDate(k.to) : '—')), more];
+        })))) : h('p', { class: 'muted' }, 'Nenhuma chave com estes filtros.'));
+    }
+  };
+  let qT = null;
+  q.addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => { mem.cdQ = q.value; remember(); draw(); }, 200); });
+  const load = async (refresh = false) => {
+    if (refresh) stamp.textContent = 'A copiar da Cartrack…';
+    try {
+      D = !refresh && cdCache && Date.now() - cdCache.at < 60e3 && !cdCache.data.histPending ? cdCache.data : await api('GET', `/api/frota/condutores${refresh ? '?refresh=1' : ''}`);
+      cdCache = { at: Date.now(), data: D };
+    } catch (e) { if (list.isConnected) { stamp.textContent = ''; list.replaceChildren(alert('bad', e.message)); } return; }
+    if (!list.isConnected) return;
+    stamp.textContent = D.syncedAt ? `Copiado da Cartrack às ${hhmm(D.syncedAt)}` : '';
+    const ph = D.drivers.filter((x) => x.photoPending).length;
+    note.replaceChildren(
+      D.syncError ? alert('warn', `Não foi possível atualizar da Cartrack: ${D.syncError} — a mostrar a última cópia.`) : null,
+      D.histPending ? alert('info', `A copiar da Cartrack o histórico das chaves: faltam ${D.histPending}. Só acontece na primeira vez; continua sozinho…`) : null,
+      ph ? h('p', { class: 'small muted' }, `A importar fotografias da Cartrack (${ph} por fazer)…`) : null);
+    draw();
+    if (D.histPending) setTimeout(() => { if (list.isConnected) { cdCache = null; load(); } }, 1500);
+    if (ph) cdPhotos(() => { if (!list.isConnected) return; const left = D.drivers.filter((x) => x.photoPending && !x.photoFailed).length;
+      const p = note.querySelector('p'); if (p) p.textContent = left ? `A importar fotografias da Cartrack (${left} por fazer)…` : 'Fotografias importadas.'; draw(); });
+  };
+  setTimeout(() => load(), 0); // a secção é desenhada depois do render (o resumo chega mais tarde)
+  return h('div', { class: 'cdwrap' },
+    h('div', { class: 'toolbar' }, q, filterBar, h('span', { class: 'fvgrow' }), stamp,
+      h('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, icon('refresh'), ' Atualizar da Cartrack')),
+    h('p', { class: 'muted small' }, kind === 'chaves'
+      ? 'Chaves de identificação da Cartrack. O «N.º interno» é a descrição da chave na Cartrack (o número do cartão). Clique numa linha para ver o histórico da chave.'
+      : 'Condutores registados na Cartrack. Clique num condutor para ver as chaves atribuídas, as perdidas e o histórico.'),
+    note, list);
+}
+
 /** Faixa compacta de números (cada um abre a sua secção). */
 function fvStrip(items) {
   return h('div', { class: 'fvstrip' }, items.filter(Boolean).map(([sec, value, label, cls]) => h('a', { href: `#/rastreioviaturas/${sec}`, class: cls ?? '' }, h('b', value), ' ', h('span', label))));
@@ -1734,7 +1898,9 @@ function fleetBody(d, from, to, sec) {
       rows.length ? null : h('p', { class: 'muted' }, 'Nenhuma viatura com estes filtros.'));
   }
 
-  if (tab === 'motoristas') {
+  if (tab === 'motoristas') add(h('div', { class: 'toolbar cdtabs' }, seg(CD_TABS, CD_TABS.some(([k]) => k === mem.cdTab) ? mem.cdTab : 'conducao', (k) => { mem.cdTab = k; remember(); render(); })));
+  if (tab === 'motoristas' && ['condutores', 'chaves'].includes(mem.cdTab)) add(fvCondutores(mem.cdTab));
+  else if (tab === 'motoristas') {
     const rows = sortBy(D2.filter((x) => x.km >= minKm && (!q || plain(`${x.name} ${x.plates.join(' ')}`).includes(q))), mem.fvDrvSort, 'name');
     add(h('div', { class: 'toolbar' }, h('span', { class: 'small muted' }, 'Ordenar por'),
       seg([['overPct', 'Condução'], ['km', 'Quilómetros']], ['overPct', 'km'].includes(mem.fvDrvSort) ? mem.fvDrvSort : '', (k) => { mem.fvDrvSort = k; remember(); render(); })),
@@ -4205,6 +4371,7 @@ function side(route) {
 
 let lastRoute = null;
 function render() {
+  document.body.classList.remove('mapfull'); // o mapa em janela toda só vale dentro do Mapa
   for (const m of maps) m.remove();
   maps = []; mounts = [];
   let route = location.hash.replace(/^#\/?/, '');

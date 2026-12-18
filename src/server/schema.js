@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS fleet_fills(plate TEXT NOT NULL, at TEXT NOT NULL, li
 CREATE INDEX IF NOT EXISTS fleet_fills_at ON fleet_fills(at);
 -- cópia por dia (UTC): kind = 'trips' | 'fills' | 'pts:<MATRÍCULA>'; dia fechado copiado depois de fechar não se pede de novo
 CREATE TABLE IF NOT EXISTS fleet_sync(kind TEXT NOT NULL, day TEXT NOT NULL, synced_at TEXT NOT NULL, PRIMARY KEY(kind, day));
+CREATE TABLE IF NOT EXISTS fleet_drivers(driver_id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT, phone TEXT, license TEXT, license_end TEXT, groups TEXT, photo_src TEXT, photo TEXT, photo_of TEXT, synced_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_tags(tag_id TEXT PRIMARY KEY, tag TEXT NOT NULL, status TEXT, description TEXT, driver_id TEXT, assigned_ts TEXT, unassigned_ts TEXT, first_seen TEXT, sig TEXT, hist_sig TEXT, synced_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fleet_tag_history(tag_id TEXT NOT NULL, assignment_id TEXT NOT NULL, driver_id TEXT, name TEXT, description TEXT, assigned_ts TEXT, unassigned_ts TEXT, lost INTEGER NOT NULL DEFAULT 0, status TEXT, PRIMARY KEY(tag_id, assignment_id));
 -- viagens da Cartrack (motorista = só o id e o nome do cartão de condutor; vazio = viagem sem cartão)
 CREATE TABLE IF NOT EXISTS fleet_trips(id INTEGER PRIMARY KEY, day TEXT NOT NULL, plate TEXT NOT NULL, start TEXT NOT NULL, end_at TEXT,
   secs REAL NOT NULL DEFAULT 0, idle REAL NOT NULL DEFAULT 0, km REAL NOT NULL DEFAULT 0, max REAL, speeding REAL NOT NULL DEFAULT 0, harsh INTEGER NOT NULL DEFAULT 0,

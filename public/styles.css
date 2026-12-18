@@ -593,3 +593,26 @@ tr.fxbadrow td{background:var(--bad-soft)}
 .fvmissd>summary .i{width:14px;height:14px}
 .fvmissp{width:320px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;right:0;left:auto}
 .fvmissp p{margin:0;color:var(--mut);line-height:1.45}.fvmissa{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+/* seta do sentido da marcha (como na Cartrack): gota grande; verde a andar, cinzenta parada */
+.car .dir{inset:-9px}.car .dir::before{border:7px solid transparent;border-bottom:11px solid #16a34a;border-top:0;top:-2px}
+.car:not(.c-move) .dir::before{border-bottom-color:#6b7280}.car.old .dir{opacity:.6}
+/* mapa na janela toda: sem lateral nem topo */
+.mfs a.mfull{font-size:18px;line-height:30px;width:30px;height:30px;text-decoration:none;font-weight:700}
+body.mapfull .app{grid-template-columns:minmax(0,1fr)}body.mapfull .side{display:none}
+body.mapfull main{max-width:none;padding:8px}
+body.mapfull .mapop{gap:0}body.mapfull .mapop>:not(.mapwrap){display:none}
+body.mapfull .mapop .map{height:calc(100vh - 16px)}
+/* Condutores e chaves de identificação */
+.cdtabs{margin-bottom:6px}.cdq{width:340px;max-width:100%}
+.cdav{border-radius:50%;object-fit:cover;display:inline-grid;place-items:center;flex:none;background:var(--acc-soft);color:var(--acc);font-weight:700;border:1px solid var(--line)}
+.cdavc{width:46px}.cdtbl td{vertical-align:middle}
+.cdkey{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.cdkey+.cdkey{margin-top:3px}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+tr.cdlost td{background:var(--bad-soft)}
+.cddlg{display:flex;flex-direction:column;gap:10px}
+.cdhead{display:flex;gap:16px;align-items:center}.cdname{font-size:18px;display:block;margin-bottom:4px}
+.cdrows{display:grid;gap:4px;border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;background:var(--panel-2)}
+.cdrow{display:flex;justify-content:space-between;gap:16px}
+.cdh3{margin:8px 0 0;font-size:14px;display:flex;align-items:center;gap:6px}.cdh3.bad{color:var(--bad)}
+ul.cdkeys{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+ul.cdkeys li{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-sm)}ul.cdkeys .i{width:16px;height:16px;color:var(--mut)}
