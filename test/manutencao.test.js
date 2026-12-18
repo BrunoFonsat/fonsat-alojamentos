@@ -92,7 +92,7 @@ test('manutenção: problema no link do responsável, vistoria assinada que cruz
     assert.equal(r1b.status, 'tratada'); assert.match(r1b.resolution, /confirmada resolvida — Cambiado/);
     assert.equal(r1b.photos.length, 3); // as 2 do responsável + a da vistoria
     const full = (await c('GET', `/api/manutencao/vistorias/${v.json.id}`)).json;
-    assert.equal(full.pending[0].resolved, true); assert.equal(full.photos.length, 2); assert.equal(full.items.gas.st, 'mal');
+    assert.equal(full.pending[0].resolved, true); assert.equal(full.photos.length, 4); assert.equal(full.items.gas.st, 'mal'); // fotos: 2 do responsável + 2 da vistoria
     assert.equal((await k('GET', `/api/manutencao/vistorias/${v.json.id}`)).status, 404);
 
     // nova vistoria: as que ficaram abertas aparecem; «ainda não» fica no histórico e continua aberta

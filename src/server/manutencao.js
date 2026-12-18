@@ -137,7 +137,10 @@ export function createMaint({ db, audit, HttpError, canDel }) {
   /** Problema relatado pelo responsável no link da lista semanal. Reenviar a mesma lista atualiza a mesma pendência (se ainda aberta). */
   async function fromLink(t, c, h, p) {
     const txt = String(p?.text ?? '').trim().slice(0, 1000);
-    const photos = (Array.isArray(p?.photos) ? p.photos : []).slice(0, 3).map(photoBuf);
+    // uma foto ilegível (formato estranho do telemóvel) não pode fazer perder a lista: fica de fora e anota-se
+    const raw = (Array.isArray(p?.photos) ? p.photos : []).slice(0, 3);
+    const photos = raw.map((d) => { try { return photoBuf(d); } catch { return null; } }).filter(Boolean);
+    const lost = raw.length - photos.length;
     if (!txt && !photos.length) return null;
     const title = (txt.split(/\n/)[0] || 'Problema com foto (sem descrição)').slice(0, 120);
     const old = await t.get("SELECT * FROM maint_issues WHERE checkin_id=? AND source='responsavel'", [c.id]);
@@ -148,6 +151,7 @@ export function createMaint({ db, audit, HttpError, canDel }) {
     }
     const id = await newIssue(t, { house_id: h.id, occurred_on: todayIso(), title, details: txt, source: 'responsavel', checkin_id: c.id, by: 'Responsável (link)' });
     await addPhotos(t, photos, { issue_id: id });
+    if (lost) { const i = await t.get('SELECT hist FROM maint_issues WHERE id=?', [id]); await t.run('UPDATE maint_issues SET hist=? WHERE id=?', [histAdd(i.hist, 'Responsável (link)', `${lost} foto(s) não se puderam ler e ficaram de fora`), id]); }
     await t.run('INSERT INTO audit(at,user_id,user_name,entity,entity_id,house_id,delegation,action,summary) VALUES(?,?,?,?,?,?,?,?,?)',
       [new Date().toISOString(), null, 'Responsável (link)', 'maint', id, h.id, h.delegation, 'create', `Pendência relatada pelo responsável de «${h.name}»: ${title}${photos.length ? ` (${photos.length} foto(s))` : ''}`]);
     return id;
@@ -240,7 +244,11 @@ export function createMaint({ db, audit, HttpError, canDel }) {
     const s = await db.get('SELECT * FROM inspections WHERE id=?', [Number(id)]);
     if (!s) throw new HttpError(404, 'Vistoria inexistente.');
     const h = await house(db, u, s.house_id);
-    const photos = await db.all('SELECT id, item_key, issue_id FROM maint_photos WHERE inspection_id=? ORDER BY id', [s.id]);
+    // fotos tiradas na vistoria + as que já existiam nas pendências cruzadas (ex.: a foto do funcionário), até ao momento da vistoria
+    const pend = JSON.parse(s.pending).map((p) => Number(p.id)).filter(Number.isInteger);
+    const before = pend.length ? (await db.all(`SELECT id, issue_id FROM maint_photos WHERE inspection_id IS NULL AND issue_id IN (${pend.join(',')}) AND at<=? ORDER BY id`, [s.created_at]))
+      .map((p) => ({ id: p.id, item_key: `pend:${p.issue_id}`, issue_id: p.issue_id })) : [];
+    const photos = [...before, ...await db.all('SELECT id, item_key, issue_id FROM maint_photos WHERE inspection_id=? ORDER BY id', [s.id])];
     const user = s.user_id ? await db.get('SELECT name FROM users WHERE id=?', [s.user_id]) : null;
     return { ...s, keys: JSON.parse(s.keys), items: JSON.parse(s.items), pending: JSON.parse(s.pending), problems: JSON.parse(s.problems), photos,
       house: { id: h.id, name: h.name, address: h.address, region: h.region, delegation: h.delegation }, user_name: user?.name ?? null };
