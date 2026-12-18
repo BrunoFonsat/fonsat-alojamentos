@@ -691,3 +691,11 @@ canvas.msign{display:block;width:100%;max-width:600px;aspect-ratio:3/1;border:1p
 .mhdel{margin-bottom:8px}.mhdel .seg{width:100%}
 .vgen button[disabled]{opacity:.45;cursor:not-allowed}
 .vgen button[disabled][aria-pressed=true]{opacity:1;cursor:default}
+/* manutenção: tabela de pendências numa linha por pendência, colunas fixas */
+table.mttbl{table-layout:fixed;width:100%;min-width:980px}
+table.mttbl col.mc-date{width:100px}table.mttbl col.mc-house{width:17%}table.mttbl col.mc-src{width:108px}table.mttbl col.mc-prio{width:96px}table.mttbl col.mc-due{width:112px}table.mttbl col.mc-st{width:158px}
+table.mttbl th,table.mttbl td{text-align:left;vertical-align:middle}
+.mtcell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtcell .chip{vertical-align:middle}
+.mtph{display:inline-flex;align-items:center;gap:2px;margin-right:6px;color:var(--mut);font-size:12.5px;vertical-align:-2px}.mtph svg.i{width:15px;height:15px}
+.mttitle{font-weight:600}table.mttbl th,table.mttbl td{padding-left:12px;padding-right:12px}

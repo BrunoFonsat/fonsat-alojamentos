@@ -102,16 +102,25 @@ export function viewMaint() {
       C.seg([['abertas', `Por resolver${n(counts.abertas)}`], ['tratadas', `Tratadas${n(counts.tratadas)}`], ['anuladas', `Anuladas${n(counts.anuladas)}`], ['todas', 'Todas']], mem.mtSt, (v) => { mem.mtSt = v; remember(); draw(); }),
       h('div', { class: 'grow' }, C.icon('search'), search), filters(true));
     if (!rows.length) return h('div', bar, h('div', { class: 'panel muted' }, mem.mtSt === 'abertas' ? 'Nenhuma pendência por resolver. ✓' : 'Nada neste período.'));
-    return h('div', bar, table(['Data', 'Alojamento', 'Problema', 'Origem', 'Prioridade', 'Prazo', 'Estado'], rows.map((i) => {
-      const late = overdue(i);
-      const tr = h('tr', { class: `link${late ? ' mlate' : ''}`, tabindex: 0, onclick: () => issueDialog(i.id, draw), onkeydown: (e) => { if (e.key === 'Enter') issueDialog(i.id, draw); } },
-        td(dateLabel(i.occurred_on)), td(h('b', houseName(i.house_id))),
-        td(h('div', i.title, i.photos.length ? h('span', { class: 'muted small', title: `${i.photos.length} foto(s)` }, ' ', C.icon('camera'), i.photos.length) : null), i.details && i.details !== i.title ? h('div', { class: 'muted small mclip' }, i.details) : null),
-        td(SRC[i.source]), td(C.chip(PRIO[i.priority][1], PRIO[i.priority][0])),
-        td(!isOpen(i) ? '—' : h('span', { class: late ? 'bad' : '' }, dateLabel(i.due_date), late ? h('div', { class: 'small' }, `atrasada ${days(i.due_date, today())} d`) : null)),
-        td(h('div', C.chip(ST[i.status][1], ST[i.status][0]), i.status === 'tratada' ? h('div', { class: 'muted small' }, `${days(i.occurred_on, i.resolved_on)} d${i.cost != null ? ` · ${eur(i.cost)}` : ''}`) : isOpen(i) ? h('div', { class: 'muted small' }, days(i.occurred_on, today()) ? `há ${days(i.occurred_on, today())} d` : 'hoje') : null)));
-      return tr;
-    })));
+    // uma linha por pendência, colunas de largura fixa; o texto longo corta-se com «…» (completo ao passar o rato e na ficha)
+    const cell = (v, title) => h('td', { title: title ?? null }, h('div', { class: 'mtcell' }, v));
+    const head = ['Data', 'Alojamento', 'Problema', 'Origem', 'Prioridade', 'Prazo', 'Estado'];
+    return h('div', bar, h('div', { class: 'tw' }, h('table', { class: 'mttbl' },
+      h('colgroup', ['mc-date', 'mc-house', 'mc-prob', 'mc-src', 'mc-prio', 'mc-due', 'mc-st'].map((c) => h('col', { class: c }))),
+      h('thead', h('tr', head.map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', rows.map((i) => {
+        const late = overdue(i), extra = i.details && i.details !== i.title ? i.details.replace(/\s+/g, ' ') : '';
+        const age = days(i.occurred_on, today());
+        const stSub = i.status === 'tratada' ? `${days(i.occurred_on, i.resolved_on)} d${i.cost != null ? ` · ${eur(i.cost)}` : ''}` : isOpen(i) ? (age ? `há ${age} d` : 'hoje') : '';
+        return h('tr', { class: `link${late ? ' mlate' : ''}`, tabindex: 0, onclick: () => issueDialog(i.id, draw), onkeydown: (e) => { if (e.key === 'Enter') issueDialog(i.id, draw); } },
+          cell(dateLabel(i.occurred_on)),
+          cell(h('b', houseName(i.house_id)), houseName(i.house_id)),
+          cell([i.photos.length ? h('span', { class: 'mtph', title: `${i.photos.length} foto(s)` }, C.icon('camera'), i.photos.length) : null, h('span', { class: 'mttitle' }, i.title), extra ? h('span', { class: 'muted' }, ` — ${extra}`) : null], [i.title, extra].filter(Boolean).join(' — ')),
+          cell(SRC[i.source]),
+          cell(C.chip(PRIO[i.priority][1], PRIO[i.priority][0])),
+          cell(!isOpen(i) ? h('span', { class: 'muted' }, '—') : [h('span', { class: late ? 'bad' : '' }, dateLabel(i.due_date)), late ? h('span', { class: 'bad small' }, ` +${days(i.due_date, today())} d`) : null], late ? `Atrasada ${days(i.due_date, today())} dias` : null),
+          cell([C.chip(ST[i.status][1], ST[i.status][0]), stSub ? h('span', { class: 'muted small' }, ` ${stSub}`) : null], stSub || null));
+      })))));
   };
   const inspList = (list) => {
     const bar = h('div', { class: 'toolbar mtbar' }, h('span', { class: 'muted grow' }, `${list.length} vistoria(s) · ${PERIODS.find(([k]) => k === mem.mtPer)[1].toLowerCase()}`), filters(false));
