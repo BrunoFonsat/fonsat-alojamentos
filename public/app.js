@@ -1,5 +1,6 @@
 // Fonsat · Alojamentos — painel por delegação, casas (cards/lista), mapa, ocupantes (entradas/saídas com motivo), custos e histórico.
 import { transferOptions } from './transfer.js';
+import { initMaint, viewMaint, viewInspection } from './manutencao.js';
 import { h, eur, num, pct, monthLabel, dateLabel, alert, field, table, td, api, session } from '/ui.js';
 
 let D = null;          // dados do servidor (/api/data), já limitados à delegação do utilizador
@@ -31,6 +32,9 @@ const EXIT_REASONS = ['Fim de obra', 'Transferência', 'Fim de contrato', 'Féri
 
 // ---------- ícones (SVG simples) ----------
 const ICONS = {
+  tool: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
+  camera: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  check: 'M4 12l5 5L20 6',
   box: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   swap: 'M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7',
@@ -3068,6 +3072,9 @@ function viewHouse(id) {
       h('div', h('h1', x.name), h('div', { class: 'sub' }, statusChip(x), h('span', [x.code, x.building ? `Edifício ${x.building}` : null, x.region, delLabel(x.delegation)].filter(Boolean).join(' · ')))),
       h('div', { class: 'acts' },
         url ? h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('pin'), 'Ver no mapa', icon('ext')) : null,
+        (() => { const n = (D.maintOpen ?? []).filter((i) => i.house_id === x.id).length;
+          return n ? h('a', { class: 'btn', href: '#/manutencao', onclick: () => { mem.mtQ = x.name; mem.mtSt = 'abertas'; mem.mtTab = 'pend'; remember(); } }, icon('tool'), `${n} pendência${n > 1 ? 's' : ''}`) : null; })(),
+        canEditH(x) ? h('a', { class: 'btn', href: `#/vistoria/${x.id}` }, icon('check'), 'Vistoria') : null,
         W(h('button', { class: 'btn', onclick: () => openHouseForm(x), title: '' }, icon('edit'), 'Editar')))),
     deductBanner(x),
     ...houseAlerts(x).map((a) => alert(a.level === 'bad' ? 'bad' : 'warn', a.text + '.')),
@@ -4380,7 +4387,11 @@ function side(route) {
       h('div', { class: 'sec' }, seesAll() ? 'Delegações' : 'Delegação'),
       ...(seesAll() ? D.delegations.map(([k, l]) => link(`d/${k}`, l, 'building')) : [link(`d/${user.delegation}`, delLabel(user.delegation), 'building')]),
       h('div', { class: 'sec' }, 'Geral'),
-      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'), noAudit() ? null : link('historico', 'Histórico', 'clock'),
+      link('mapa', 'Mapa', 'map'), link('funcionarios', 'Funcionários', 'users'),
+      (() => { const a = link('manutencao', 'Manutenção', 'tool'); if (route.startsWith('vistoria')) a.setAttribute('aria-current', 'page');
+        const op = D.maintOpen ?? [], late = op.filter((i) => i.due_date && i.due_date < today()).length;
+        if (op.length) a.append(h('span', { class: `navbadge${late ? ' bad' : ''}`, title: `${op.length} por resolver${late ? ` · ${late} fora do prazo` : ''}` }, String(op.length))); return a; })(),
+      noAudit() ? null : link('historico', 'Histórico', 'clock'),
       RO() ? null : (() => { const n = pendingReviews().length; const a = link('correcoes', 'Correções', 'list'); if (n) a.append(h('span', { class: 'navbadge', title: `${n} por aplicar` }, String(n))); return a; })(),
       isMaster() ? link('utilizadores', 'Utilizadores', 'users') : null,
       null),
@@ -4408,7 +4419,7 @@ function render() {
   side(route);
   const mh = /^casa\/(\d+)$/.exec(route), md = /^d\/(\w+)$/.exec(route);
   const node = mh ? viewHouse(Number(mh[1])) : md && D.delegations.some(([k]) => k === md[1]) ? viewDelegation(md[1])
-    : isFleetRoute(route) ? viewFleetPage(fvSec(route)) : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : viewDashboard();
+    : isFleetRoute(route) ? viewFleetPage(fvSec(route)) : route === 'mapa' ? viewMap() : route === 'funcionarios' ? viewWorkers() : route === 'historico' ? viewAudit() : route === 'definicoes' ? (isDir() ? viewDirSettings() : viewSettings()) : isDir() ? (route === 'patrimonio' ? viewAssetsDir() : viewDirector()) : route === 'utilizadores' ? viewUsers() : route === 'correcoes' ? viewCorrections() : route === 'manutencao' ? viewMaint() : /^vistoria(\/\d+)?$/.test(route) ? viewInspection(Number(route.split('/')[1]) || null) : viewDashboard();
   // animação de entrada só quando muda de página; mensagens de confirmação só animam a primeira vez
   const routeChanged = route !== lastRoute; lastRoute = route;
   node.classList?.toggle('enter', routeChanged);
@@ -4421,6 +4432,7 @@ function render() {
   if (routeChanged) countUp(node);
 }
 
+initMaint({ D: () => D, user: () => user, house, delLabel, seesAll, canEditH, RO, W, kpi, chip, seg, icon, dialog, mem, remember, render, reload, mount: (f) => mounts.push(f) });
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('themechange', () => render());
 try {

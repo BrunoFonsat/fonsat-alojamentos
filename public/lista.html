@@ -27,6 +27,9 @@
   .msg{padding:12px;border-radius:10px;margin-bottom:12px}.msg.ok{background:var(--acc-soft);color:var(--acc)}.msg.bad{background:#fdeaea;color:var(--bad)}
   .done{text-align:center;padding:40px 22px}.done h1{font-size:26px;margin:14px 0 6px}.done p{font-size:16px}
   .check{width:64px;height:64px;margin:0 auto;border-radius:50%;background:var(--acc-soft);color:var(--acc);font-size:34px;font-weight:700;display:grid;place-items:center;animation:pop .35s cubic-bezier(.2,.7,.2,1) both}
+  .small{font-size:14px}.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.th{position:relative;width:84px;height:84px;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+  .th img{width:100%;height:100%;object-fit:cover;display:block}.th button{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;cursor:pointer}
+  .btn[disabled]{opacity:.5}
   @keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
   @keyframes up{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   @media (prefers-reduced-motion:reduce){.panel,.check{animation:none}}

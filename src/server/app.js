@@ -10,6 +10,7 @@ import { fleetSummary, fleetRoute, fleetCompare, fleetBorders, borderRoutes, kmR
 import { alertConfig, saveAlertConfig } from './alertas.js';
 import { driversData, driverPhotoSource, saveDriverPhoto } from './condutores.js';
 import { fleetBefore, logFleet, fleetLogList } from './frotalog.js';
+import { createMaint } from './manutencao.js';
 import { officePlan, officeApply } from './escritorio.js';
 import { importCepsa, fuelReport, linkCard, unlinkCard, nameCard, vehicleFuels, setVehicleFuel } from './combustivel.js';
 import { login, sessionFrom, rateLimit, attemptAllowed, verifyPassword, hashPassword, checkUser, tempPassword, MIN_PASSWORD } from './auth.js';
@@ -105,6 +106,8 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       [new Date().toISOString(), u.id, u.name, entity, id, house_id, delegation, action, summary, changes ? JSON.stringify(changes) : null]);
   }
 
+  const maint = createMaint({ db, audit, HttpError, canDel });
+
   // ---------- leitura (sempre limitada à delegação do utilizador) ----------
   async function data(u) {
     const g = seesAll(u);
@@ -133,7 +136,9 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
         workers: workers.filter((w) => used.has(w.id)).map(({ id, name, profession }) => ({ id, name, profession })),
         dir: await dirSettings(), ...extra };
     }
-    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, ...(isMaster(u) ? { dir: await dirSettings() } : {}), ...extra };
+    // manutenção: só as pendências por resolver (para o número no menu e na ficha); o resto vem de /api/manutencao
+    const maintOpen = await db.all(`SELECT id, house_id, priority, due_date, status FROM maint_issues WHERE house_id IN ${inIds} AND status IN ('aberta','em_curso')`);
+    return { me, delegations: DELEGATIONS, houses, stays, rooms, checkins, adjustments, workers, maintOpen, ...(isMaster(u) ? { dir: await dirSettings() } : {}), ...extra };
   }
   /** Histórico da renda, tirado do histórico de edições (criação e alterações do campo «Aluguer»). */
   async function rentHistory(inIds) {
@@ -708,6 +713,7 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       const h = await t.get('SELECT * FROM houses WHERE id=?', [c.house_id]);
       await t.run('INSERT INTO audit(at,user_id,user_name,entity,entity_id,house_id,delegation,action,summary) VALUES(?,?,?,?,?,?,?,?,?)',
         [new Date().toISOString(), null, 'Responsável (link)', 'checkin', c.id, h.id, h.delegation, 'update', `Lista semanal de «${h.name}» recebida: ${present.length} confirmados, ${answer.left.length} saíram, ${newNames.length} novos`]);
+      await maint.fromLink(t, c, h, body.problem); // problema no alojamento (texto e até 3 fotos) → pendência de manutenção
     });
     return { ok: true };
   }
@@ -1236,6 +1242,21 @@ export function createApp(db, { secureCookies = process.env.ALOJ_COOKIE_SECURE =
       if (m !== 'GET' && !allowed.includes(p)) throw new HttpError(403, `O seu perfil (${label}) só permite visualizar.`);
       if (p === '/api/audit') throw new HttpError(403, `O seu perfil (${label}) não tem acesso ao histórico de edições.`);
       if (isDiretor(u) && p.startsWith('/api/excel/')) throw new HttpError(403, 'O perfil diretor não exporta Excel.');
+    }
+    // ---------- manutenção (pendências e vistorias): gestor e master em todas; coordenador e administrativo na sua delegação; o diretor não ----------
+    if (p === '/api/manutencao' || p.startsWith('/api/manutencao/')) {
+      if (isDiretor(u)) throw new HttpError(404, 'Não encontrado.');
+      if (m === 'GET' && p === '/api/manutencao') return send(res, 200, await maint.list(u));
+      const fm = /^\/api\/manutencao\/foto\/(\d+)$/.exec(p);
+      if (m === 'GET' && fm) { const buf = await maint.photo(u, fm[1]); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'private, max-age=86400', ...SEC_HEADERS }); return res.end(buf); }
+      if (m === 'POST' && p === '/api/manutencao') return send(res, 200, await maint.create(u, await readJson(req)));
+      const im = /^\/api\/manutencao\/(\d+)$/.exec(p);
+      if (m === 'POST' && im) return send(res, 200, await maint.update(u, im[1], await readJson(req)));
+      if (m === 'GET' && p === '/api/manutencao/vistoria/inicio') return send(res, 200, await maint.start(u, u0.searchParams.get('house')));
+      if (m === 'POST' && p === '/api/manutencao/vistorias') return send(res, 200, await maint.saveInspection(u, await readJson(req)));
+      const vm = /^\/api\/manutencao\/vistorias\/(\d+)$/.exec(p);
+      if (m === 'GET' && vm) return send(res, 200, await maint.inspection(u, vm[1]));
+      throw new HttpError(404, 'Não encontrado.');
     }
     if (m === 'PUT' && p === '/api/settings/diretor') {
       if (!isDiretor(u) && !isMaster(u)) throw new HttpError(403, 'Só o diretor altera estas definições.');
