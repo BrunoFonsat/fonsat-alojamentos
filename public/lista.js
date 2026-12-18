@@ -30,7 +30,7 @@
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       let q = 0.8, d = c.toDataURL('image/jpeg', q);
-      while (d.length * 0.75 > 300 * 1024 && q > 0.35) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
+      while (d.length * 0.75 > 250 * 1024 && q > 0.35) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
       ok(d);
     };
     img.onerror = () => ko(new Error());

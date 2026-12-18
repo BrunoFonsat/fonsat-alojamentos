@@ -5,7 +5,7 @@ import { CHECK_ITEMS, DUE_DAYS, GENERAL } from '../../public/checklist.js';
 const PHOTO_MAX = 350 * 1024;      // por foto, já reduzida no telemóvel (~1280 px, JPEG)
 const SIGN_MAX = 200 * 1024;       // assinatura (PNG)
 const ISSUE_PHOTOS = 6;            // por pendência
-const INSP_PHOTOS = 12;            // por vistoria
+const INSP_PHOTOS = 10;            // por vistoria
 const OPEN = ['aberta', 'em_curso'];
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
 const todayIso = () => new Date().toISOString().slice(0, 10);

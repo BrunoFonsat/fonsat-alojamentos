@@ -30,7 +30,7 @@ export async function shrinkPhoto(file, max = 1280) {
     const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     let q = 0.8, d = c.toDataURL('image/jpeg', q);
-    while (d.length * 0.75 > 300 * 1024 && q > 0.35) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
+    while (d.length * 0.75 > 250 * 1024 && q > 0.35) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
     return d;
   }
 }
@@ -249,7 +249,7 @@ const TXT = {
     ok: 'Bien', bad: 'Mal', na: 'N/A', obs: 'Observaciones', obsBad: 'Qué está mal y dónde', photo: 'Foto', probs: 'Otros problemas encontrados', probT: 'Problema y dónde está', probR: 'Reportado a / fecha', general: 'Estado general', sign: 'Firma del supervisor', clear: 'Borrar', recv: 'Recibido por (empresa)', send: 'Enviar revisión', sending: 'Enviando…', needSign: 'Firme para poder enviar.', yes: 'Sí', no: 'No', from: (s, d) => `${s} · ${d}` },
 };
 const SRC_L = { pt: SRC, es: { responsavel: 'Encargado', vistoria: 'Revisión', gestor: 'Registrado' } };
-const MAX_PHOTOS = 12;
+const MAX_PHOTOS = 10;
 
 export function viewInspection(houseId) {
   const wrap = h('div', { class: 'vist' });
