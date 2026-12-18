@@ -311,6 +311,8 @@ export async function fuelReport(db, q) {
       ok: out.filter((r) => r.status === 'ok').length, alerts: out.filter((r) => r.status === 'alerta').length, toLink: new Set(out.filter((r) => r.status === 'por_associar').map((r) => r.label)).size,
       checkable: out.filter((r) => ['ok', 'alerta', 'pequeno'].includes(r.status)).length, imported: Number((await db.get('SELECT COUNT(*) n FROM fuel_tx')).n) },
     lastStatement: await lastStatement(db),
+    // meses do período com transações do extrato (para avisar dos meses em falta)
+    stmtMonths: (await db.all("SELECT substr(at, 1, 7) AS m, COUNT(*) AS n, MAX(at) AS last FROM fuel_tx WHERE at >= ? AND at < ? GROUP BY m ORDER BY m", [fromI, toI])).map((r) => ({ m: r.m, n: Number(r.n), last: r.last })),
     rows: out, cards: cardRows, suggestions, sensors, fills: fillState, linkTypes: LINK_TYPES,
     ...(await officeMismatches(db, cardRows, suggestions, fleet.map((v) => v.plate)).then(({ mismatches, office, byLabel }) => ({ officeMismatch: mismatches, office, officeByLabel: byLabel }))),
     fleet: fleet.map((v) => ({ plate: v.plate, model: v.model })).sort((a, b) => a.plate.localeCompare(b.plate)),
